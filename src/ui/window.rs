@@ -2,7 +2,7 @@
 //!
 //! 核心特性：
 //! - 融合式极简自绘标题栏（`WM_NCCALCSIZE` + `WM_NCHITTEST` + `DwmExtendFrameIntoClientArea`），
-//!   左上角依次排布：`[Logo]` · `[侧边栏折叠/展开矢量图标]` · 三个汉字按钮（阅读态：`打开 / 修改 / 关闭`，编辑态：`打开 / 保存 / 关闭`）；
+//!   左上角依次排布：`[Logo]` · `[侧边栏折叠/展开矢量图标]` · 两个汉字胶囊按钮（阅读态：`打开 / 修改`，编辑态：`打开 / 保存`）；
 //! - 左侧可收起/展开目录栏（顶部切换「大纲目录」与「文件历史」，历史自动保留 7 天）；
 //! - 阅读模式 ↔ 修改模式切换时基于源码逻辑行号与块内插值精准双向同步滚动进度；
 //! - `Esc` 快捷键确认逻辑：编辑态弹窗确认退回阅读模式，阅读态弹窗确认关闭软件。
@@ -124,8 +124,6 @@ enum TitleBtn {
     Open,
     /// 模式主按钮（阅读态「修改」/ 编辑态「保存」）。
     ModePrimary,
-    /// 关闭软件按钮（「关闭」）。
-    CloseApp,
     /// 右上角关于与仓库图标按钮（`ⓘ`，位于最小化按钮左侧）。
     About,
     /// 右上角窗口最小化按钮。
@@ -559,7 +557,7 @@ impl MainWindowState {
         let btn_y = self.dip(6);
         let btn_h = tb_h - btn_y * 2;
         let sys_w = self.dip(46);
-        let left_guard = self.dip(300);
+        let left_guard = self.dip(228);
 
         match btn {
             TitleBtn::SidebarToggle => {
@@ -582,15 +580,6 @@ impl MainWindowState {
             }
             TitleBtn::ModePrimary => {
                 let x = self.dip(153);
-                RECT {
-                    left: x,
-                    top: btn_y,
-                    right: x + self.dip(66),
-                    bottom: btn_y + btn_h,
-                }
-            }
-            TitleBtn::CloseApp => {
-                let x = self.dip(225);
                 RECT {
                     left: x,
                     top: btn_y,
@@ -639,7 +628,6 @@ impl MainWindowState {
             TitleBtn::SidebarToggle,
             TitleBtn::Open,
             TitleBtn::ModePrimary,
-            TitleBtn::CloseApp,
             TitleBtn::About,
             TitleBtn::WinMin,
             TitleBtn::WinMax,
@@ -1192,7 +1180,7 @@ impl MainWindowState {
                     let _ = self.save_and_switch_to_reading();
                 }
             }
-            TitleBtn::CloseApp | TitleBtn::WinClose => {
+            TitleBtn::WinClose => {
                 let _ = unsafe { PostMessageW(Some(self.hwnd), WM_CLOSE, WPARAM(0), LPARAM(0)) };
             }
             TitleBtn::About => {
@@ -1387,7 +1375,7 @@ impl MainWindowState {
         );
     }
 
-    /// 使用 Direct2D 软件双缓冲零锯齿绘制融合式标题栏（Logo + 侧边栏胶囊 + 3 枚带微矢量图标胶囊按钮 + 文档标题 + 关于与系统控制按钮）。
+    /// 使用 Direct2D 软件双缓冲零锯齿绘制融合式标题栏（Logo + 侧边栏胶囊 + 「打开 / 修改(保存)」微矢量图标胶囊按钮 + 文档标题 + 关于与系统控制按钮）。
     fn paint_chrome(&mut self, target_dc: HDC) {
         self.ensure_dpi_resources();
         let mut rc = RECT::default();
@@ -1500,8 +1488,6 @@ impl MainWindowState {
             let text_br = rt.CreateSolidColorBrush(&self.palette.text.to_d2d(1.0), None)?;
             let heading_br = rt.CreateSolidColorBrush(&self.palette.heading_text.to_d2d(1.0), None)?;
             let muted_br = rt.CreateSolidColorBrush(&self.palette.muted_text.to_d2d(1.0), None)?;
-            let link_br = rt.CreateSolidColorBrush(&self.palette.link.to_d2d(1.0), None)?;
-            let error_br = rt.CreateSolidColorBrush(&self.palette.error_text.to_d2d(1.0), None)?;
 
             // 1. 标题栏与查找栏底部分隔细线
             rt.FillRectangle(
@@ -1612,7 +1598,7 @@ impl MainWindowState {
                 None,
             );
 
-            // 3. 三枚圆角胶囊 + 细线微矢量图标操作按钮（阅读态：打开/修改/关闭；编辑态：打开/保存/关闭）
+            // 3. 圆角胶囊 + 细线微矢量图标操作按钮（阅读态：打开/修改；编辑态：打开/保存）
             let fmt_btn = Self::create_chrome_text_format(dwrite, 12.5 * s, false, false, false);
             let fmt_btn_bold = Self::create_chrome_text_format(dwrite, 12.5 * s, true, false, false);
             let is_editing = self.mode == AppMode::Editing;
@@ -1620,7 +1606,6 @@ impl MainWindowState {
             let capsule_buttons = [
                 (TitleBtn::Open, "打开"),
                 (TitleBtn::ModePrimary, primary_label),
-                (TitleBtn::CloseApp, "关闭"),
             ];
 
             for (btn_kind, label) in capsule_buttons {
@@ -1628,7 +1613,6 @@ impl MainWindowState {
                 let is_hov = self.hovered_btn == Some(btn_kind);
                 let is_prs = self.pressed_btn == Some(btn_kind);
                 let is_primary_save = btn_kind == TitleBtn::ModePrimary && is_editing;
-                let is_close_danger = btn_kind == TitleBtn::CloseApp && (is_hov || is_prs);
 
                 let (fill_c, bd_c, fg_c) = if is_primary_save {
                     let fill_t = if is_prs {
@@ -1653,21 +1637,6 @@ impl MainWindowState {
                         self.palette.toolbar_bg.blend(self.palette.link, fill_t),
                         self.palette.toolbar_border.blend(self.palette.link, bd_t),
                         self.palette.link,
-                    )
-                } else if is_close_danger {
-                    let fill_t = if is_prs {
-                        if self.palette.is_dark { 0.30 } else { 0.17 }
-                    } else if self.palette.is_dark {
-                        0.21
-                    } else {
-                        0.11
-                    };
-                    (
-                        self.palette.toolbar_bg.blend(self.palette.error_text, fill_t),
-                        self.palette
-                            .toolbar_border
-                            .blend(self.palette.error_text, if is_prs { 0.85 } else { 0.55 }),
-                        self.palette.error_text,
                     )
                 } else if is_prs {
                     (press_fill, press_border, self.palette.heading_text)
@@ -1701,7 +1670,7 @@ impl MainWindowState {
 
                 let icon_cx = brc.left as f32 + 18.0 * s;
                 let icon_cy = (brc.top + brc.bottom) as f32 * 0.5;
-                let icon_col = if is_primary_save || is_close_danger || is_hov || is_prs {
+                let icon_col = if is_primary_save || is_hov || is_prs {
                     fg_c
                 } else {
                     self.palette.muted_text.blend(self.palette.text, 0.45)
@@ -1717,9 +1686,6 @@ impl MainWindowState {
                         } else {
                             self.draw_edit_icon_d2d(factory, rt, icon_cx, icon_cy, &icon_br, stroke)?;
                         }
-                    }
-                    TitleBtn::CloseApp => {
-                        self.draw_exit_icon_d2d(rt, icon_cx, icon_cy, &icon_br, stroke);
                     }
                     _ => {}
                 }
@@ -1750,7 +1716,7 @@ impl MainWindowState {
 
             // 4. 中间区域柔和展示当前文档文件名（窗口过窄时自动收缩避让）
             let about_rc = self.titlebar_button_rect(TitleBtn::About, cw);
-            let title_left = self.dip(302);
+            let title_left = self.dip(230);
             let right_guard = if about_rc.right > about_rc.left {
                 about_rc.left - self.dip(8)
             } else {
@@ -1948,7 +1914,6 @@ impl MainWindowState {
                 }
             }
 
-            let _ = (&link_br, &error_br);
             rt.EndDraw(None, None)
         }
     }
@@ -2234,59 +2199,6 @@ impl MainWindowState {
             rt.DrawGeometry(&bot_slot, br, sw, stroke);
         }
         Ok(())
-    }
-
-    /// Direct2D 抗锯齿绘制「关闭」极简退出门框 + 右箭头微矢量图标。
-    unsafe fn draw_exit_icon_d2d(
-        &self,
-        rt: &ID2D1RenderTarget,
-        cx: f32,
-        cy: f32,
-        br: &windows::Win32::Graphics::Direct2D::ID2D1SolidColorBrush,
-        stroke: Option<&ID2D1StrokeStyle>,
-    ) {
-        let s = self.dpi_scale();
-        let sw = (1.3 * s).max(1.05);
-        let l = cx - 4.8 * s;
-        let mid = cx - 0.6 * s;
-        let t = cy - 4.6 * s;
-        let b = cy + 4.6 * s;
-        unsafe {
-            // 左侧 C 形退出框
-            rt.DrawLine(Vector2 { X: mid, Y: t }, Vector2 { X: l, Y: t }, br, sw, stroke);
-            rt.DrawLine(Vector2 { X: l, Y: t }, Vector2 { X: l, Y: b }, br, sw, stroke);
-            rt.DrawLine(Vector2 { X: l, Y: b }, Vector2 { X: mid, Y: b }, br, sw, stroke);
-
-            // 右侧水平箭头
-            let tip_x = cx + 5.0 * s;
-            rt.DrawLine(
-                Vector2 { X: cx - 1.2 * s, Y: cy },
-                Vector2 { X: tip_x, Y: cy },
-                br,
-                sw,
-                stroke,
-            );
-            rt.DrawLine(
-                Vector2 {
-                    X: tip_x - 2.5 * s,
-                    Y: cy - 2.4 * s,
-                },
-                Vector2 { X: tip_x, Y: cy },
-                br,
-                sw,
-                stroke,
-            );
-            rt.DrawLine(
-                Vector2 {
-                    X: tip_x - 2.5 * s,
-                    Y: cy + 2.4 * s,
-                },
-                Vector2 { X: tip_x, Y: cy },
-                br,
-                sw,
-                stroke,
-            );
-        }
     }
 
     /// Direct2D 抗锯齿绘制最小化左侧的「关于 ⓘ」圆圈信息矢量图标。
