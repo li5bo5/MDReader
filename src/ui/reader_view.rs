@@ -58,17 +58,18 @@ use windows::Win32::System::DataExchange::{
 use windows::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
 use windows::Win32::System::Memory::{GHND, GlobalAlloc, GlobalLock, GlobalUnlock};
 use windows::Win32::System::Ole::CF_UNICODETEXT;
+use windows::Win32::UI::Controls::WM_MOUSELEAVE;
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    ReleaseCapture, SetCapture, SetFocus,
+    ReleaseCapture, SetCapture, SetFocus, TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CREATESTRUCTW, CS_DBLCLKS, CS_HREDRAW, CS_VREDRAW, CreateWindowExW, DefWindowProcW,
-    GWLP_USERDATA, GetClientRect, GetWindowLongPtrW, HMENU, IDC_ARROW, IDC_HAND, IDC_IBEAM,
-    LoadCursorW, RegisterClassW, SW_SHOWNORMAL, SetCursor, SetWindowLongPtrW, WM_CREATE,
-    WM_ERASEBKGND, WM_GETOBJECT, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL,
-    WM_NCDESTROY, WM_PAINT, WM_PRINT, WM_PRINTCLIENT, WM_SETCURSOR, WM_SIZE, WNDCLASSW, WS_CHILD,
-    WS_CLIPCHILDREN, WS_CLIPSIBLINGS, WS_VISIBLE,
+    GWLP_USERDATA, GetClientRect, GetParent, GetWindowLongPtrW, HMENU, IDC_ARROW, IDC_HAND,
+    IDC_IBEAM, LoadCursorW, PostMessageW, RegisterClassW, SW_SHOWNORMAL, SetCursor,
+    SetWindowLongPtrW, WM_CAPTURECHANGED, WM_CREATE, WM_ERASEBKGND, WM_GETOBJECT, WM_LBUTTONDOWN,
+    WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCDESTROY, WM_PAINT, WM_PRINT, WM_PRINTCLIENT,
+    WM_SETCURSOR, WM_SIZE, WNDCLASSW, WS_CHILD, WS_CLIPCHILDREN, WS_CLIPSIBLINGS, WS_VISIBLE,
 };
 use windows::core::{Interface, PCWSTR, w};
 use windows_numerics::{Matrix3x2, Vector2};
@@ -89,6 +90,49 @@ const MAX_CACHED_IMAGES: usize = 16;
 
 /// 单张图片最大解码宽度（像素），防止 4K+ 超大图占用过多内存。
 const MAX_IMAGE_DECODE_DIM: u32 = 1440;
+
+/// 右侧滚动条上下边距（DIP）。
+const SCROLLBAR_MARGIN_Y: f32 = 4.0;
+
+/// 右侧滚动条交互热区宽度（DIP，略宽于视觉细条便于鼠标点击拖拽）。
+const SCROLLBAR_HIT_WIDTH: f32 = 14.0;
+
+/// 右侧滚动条几何参数（DIP 坐标系）。
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct ScrollbarGeometry {
+    hit_left: f32,
+    thumb_top: f32,
+    thumb_h: f32,
+    track_span: f32,
+    max_scroll: f32,
+}
+
+impl ScrollbarGeometry {
+    fn compute(client_w: f32, client_h: f32, content_total_h: f32, scroll_y: f32) -> Option<Self> {
+        if content_total_h <= client_h + 1.0 || client_h <= 40.0 {
+            return None;
+        }
+        let ratio = (client_h / content_total_h).clamp(0.06, 1.0);
+        let max_thumb_h = (client_h - SCROLLBAR_MARGIN_Y * 2.0).max(1.0);
+        let thumb_h = (client_h * ratio).max(28.0).min(max_thumb_h);
+        let track_span = (client_h - thumb_h - SCROLLBAR_MARGIN_Y * 2.0).max(1.0);
+        let max_scroll = (content_total_h - client_h).max(1.0);
+        let thumb_top =
+            (scroll_y / max_scroll).clamp(0.0, 1.0) * track_span + SCROLLBAR_MARGIN_Y;
+        Some(Self {
+            hit_left: (client_w - SCROLLBAR_HIT_WIDTH).max(0.0),
+            thumb_top,
+            thumb_h,
+            track_span,
+            max_scroll,
+        })
+    }
+
+    fn scroll_y_for_thumb_top(&self, thumb_top: f32) -> f32 {
+        let clamped = thumb_top.clamp(SCROLLBAR_MARGIN_Y, SCROLLBAR_MARGIN_Y + self.track_span);
+        ((clamped - SCROLLBAR_MARGIN_Y) / self.track_span) * self.max_scroll
+    }
+}
 
 /// 文档逻辑位置（块索引 + 展平文本中的 UTF-16 码元偏移）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -187,6 +231,7 @@ struct FrameBrushes {
     find_active: ID2D1SolidColorBrush,
     error_text: ID2D1SolidColorBrush,
     scrollbar: ID2D1SolidColorBrush,
+    scrollbar_active: ID2D1SolidColorBrush,
     check_mark: ID2D1SolidColorBrush,
     tok_plain: ID2D1SolidColorBrush,
     tok_keyword: ID2D1SolidColorBrush,
@@ -219,6 +264,7 @@ impl FrameBrushes {
             find_active: mk(p.find_active_bg, active_alpha)?,
             error_text: mk(p.error_text, 1.0)?,
             scrollbar: mk(p.muted_text, if p.is_dark { 0.42 } else { 0.34 })?,
+            scrollbar_active: mk(p.muted_text, if p.is_dark { 0.72 } else { 0.62 })?,
             check_mark: mk(RgbColor::new(0xFF, 0xFF, 0xFF), 1.0)?,
             tok_plain: mk(p.tok_plain, 1.0)?,
             tok_keyword: mk(p.tok_keyword, 1.0)?,
@@ -332,13 +378,17 @@ pub struct ReaderViewState {
     image_cache: HashMap<String, CachedImage>,
     image_tick: u64,
 
-    // 鼠标划词、拖拽与超链接悬停
+    // 鼠标划词、拖拽、右侧滚动条交互与超链接悬停
     selecting: bool,
     drag_start_dip: (f32, f32),
     drag_moved: bool,
     sel_anchor: Option<DocPos>,
     sel_focus: Option<DocPos>,
     hovered_link: Option<String>,
+    scrollbar_hovered: bool,
+    scrollbar_dragging: bool,
+    scrollbar_drag_offset: f32,
+    tracking_mouse_leave: bool,
 
     // 页内查找
     find_query: String,
@@ -399,6 +449,10 @@ impl ReaderView {
             sel_anchor: None,
             sel_focus: None,
             hovered_link: None,
+            scrollbar_hovered: false,
+            scrollbar_dragging: false,
+            scrollbar_drag_offset: 0.0,
+            tracking_mouse_leave: false,
             find_query: String::new(),
             find_matches: Vec::new(),
             active_match: None,
@@ -1651,25 +1705,30 @@ impl ReaderViewState {
             }
         }
 
-        // 4. 绘制右侧极简细滚动指示条（无额外控件噪音）
-        if self.content_total_h > self.client_h + 1.0 && self.client_h > 40.0 {
-            let ratio = (self.client_h / self.content_total_h).clamp(0.06, 1.0);
-            let thumb_h = (self.client_h * ratio).max(28.0);
-            let max_scroll = (self.content_total_h - self.client_h).max(1.0);
-            let thumb_y = (self.scroll_y / max_scroll) * (self.client_h - thumb_h - 8.0) + 4.0;
-            let bar_x = self.client_w - 9.0;
+        // 4. 绘制右侧极简细滚动条（支持悬停加宽提亮、滑块拖拽与轨道点击跳转）
+        if let Some(sb) = self.scrollbar_geometry() {
+            let active = self.scrollbar_dragging || self.scrollbar_hovered;
+            let bar_w = if active { 7.0 } else { 5.0 };
+            let bar_right = self.client_w - if active { 3.0 } else { 4.0 };
             let rr = D2D1_ROUNDED_RECT {
                 rect: D2D_RECT_F {
-                    left: bar_x,
-                    top: thumb_y,
-                    right: bar_x + 5.0,
-                    bottom: thumb_y + thumb_h,
+                    left: bar_right - bar_w,
+                    top: sb.thumb_top,
+                    right: bar_right,
+                    bottom: sb.thumb_top + sb.thumb_h,
                 },
-                radiusX: 2.5,
-                radiusY: 2.5,
+                radiusX: bar_w * 0.5,
+                radiusY: bar_w * 0.5,
             };
             unsafe {
-                rt.FillRoundedRectangle(&rr, &brushes.scrollbar);
+                rt.FillRoundedRectangle(
+                    &rr,
+                    if active {
+                        &brushes.scrollbar_active
+                    } else {
+                        &brushes.scrollbar
+                    },
+                );
             }
         }
 
@@ -2559,10 +2618,62 @@ impl ReaderViewState {
         out_parts.join("\n")
     }
 
+    fn scrollbar_geometry(&self) -> Option<ScrollbarGeometry> {
+        if self.is_empty_welcome || self.error_banner.is_some() {
+            return None;
+        }
+        ScrollbarGeometry::compute(
+            self.client_w,
+            self.client_h,
+            self.content_total_h,
+            self.scroll_y,
+        )
+    }
+
+    fn notify_parent_scrolled(&self) {
+        if let Ok(parent) = unsafe { GetParent(self.hwnd) }
+            && !parent.is_invalid()
+            && !parent.0.is_null()
+        {
+            let _ = unsafe {
+                PostMessageW(
+                    Some(parent),
+                    crate::ui::WM_APP_READER_SCROLLED,
+                    WPARAM(0),
+                    LPARAM(0),
+                )
+            };
+        }
+    }
+
     fn on_mouse_down(&mut self, x_px: i32, y_px: i32) {
         let _ = unsafe { SetFocus(Some(self.hwnd)) };
+        self.rebuild_layout_metrics_if_needed();
         let x = self.px_to_dip(x_px);
         let y = self.px_to_dip(y_px);
+
+        // 优先命中右侧滚动条热区（滑块拖拽 / 点击轨道跳转后顺势拖拽）
+        if let Some(sb) = self.scrollbar_geometry()
+            && x >= sb.hit_left
+        {
+            self.selecting = false;
+            self.scrollbar_hovered = true;
+            self.scrollbar_dragging = true;
+            if y >= sb.thumb_top && y <= sb.thumb_top + sb.thumb_h {
+                self.scrollbar_drag_offset = y - sb.thumb_top;
+            } else {
+                self.scrollbar_drag_offset = sb.thumb_h * 0.5;
+                self.scroll_y = sb.scroll_y_for_thumb_top(y - self.scrollbar_drag_offset);
+                self.clamp_scroll();
+                self.notify_parent_scrolled();
+            }
+            unsafe {
+                SetCapture(self.hwnd);
+            }
+            self.invalidate();
+            return;
+        }
+
         let doc_y = y + self.scroll_y;
         let (pos, _) = self.hit_test_doc(x, doc_y);
 
@@ -2580,6 +2691,20 @@ impl ReaderViewState {
     fn on_mouse_move(&mut self, x_px: i32, y_px: i32) {
         let x = self.px_to_dip(x_px);
         let y = self.px_to_dip(y_px);
+
+        if self.scrollbar_dragging {
+            if let Some(sb) = self.scrollbar_geometry() {
+                let next_scroll = sb.scroll_y_for_thumb_top(y - self.scrollbar_drag_offset);
+                if (next_scroll - self.scroll_y).abs() > 0.1 {
+                    self.scroll_y = next_scroll;
+                    self.clamp_scroll();
+                    self.invalidate();
+                    self.notify_parent_scrolled();
+                }
+            }
+            return;
+        }
+
         let doc_y = y + self.scroll_y;
 
         if self.selecting {
@@ -2611,19 +2736,42 @@ impl ReaderViewState {
             return;
         }
 
+        let over_sb = self
+            .scrollbar_geometry()
+            .is_some_and(|sb| x >= sb.hit_left && x <= self.client_w && y >= 0.0 && y <= self.client_h);
+        if over_sb != self.scrollbar_hovered {
+            self.scrollbar_hovered = over_sb;
+            self.invalidate();
+        }
+        if over_sb {
+            self.hovered_link = None;
+            return;
+        }
+
         let (_, link) = self.hit_test_doc(x, doc_y);
         self.hovered_link = link;
     }
 
     fn on_mouse_up(&mut self, x_px: i32, y_px: i32) {
+        let x = self.px_to_dip(x_px);
+        let y = self.px_to_dip(y_px);
+
+        if self.scrollbar_dragging {
+            self.scrollbar_dragging = false;
+            let _ = unsafe { ReleaseCapture() };
+            self.scrollbar_hovered = self.scrollbar_geometry().is_some_and(|sb| {
+                x >= sb.hit_left && x <= self.client_w && y >= 0.0 && y <= self.client_h
+            });
+            self.invalidate();
+            return;
+        }
+
         if !self.selecting {
             return;
         }
         self.selecting = false;
         let _ = unsafe { ReleaseCapture() };
 
-        let x = self.px_to_dip(x_px);
-        let y = self.px_to_dip(y_px);
         let doc_y = y + self.scroll_y;
         let dist = (x - self.drag_start_dip.0).abs() + (y - self.drag_start_dip.1).abs();
         if dist > 4.0 {
@@ -3132,19 +3280,7 @@ unsafe extern "system" fn reader_wnd_proc(
             state.scroll_y += lines * step;
             state.clamp_scroll();
             state.invalidate();
-            if let Ok(parent) = unsafe { windows::Win32::UI::WindowsAndMessaging::GetParent(hwnd) }
-                && !parent.is_invalid()
-                && !parent.0.is_null()
-            {
-                let _ = unsafe {
-                    windows::Win32::UI::WindowsAndMessaging::PostMessageW(
-                        Some(parent),
-                        crate::ui::WM_APP_READER_SCROLLED,
-                        WPARAM(0),
-                        LPARAM(0),
-                    )
-                };
-            }
+            state.notify_parent_scrolled();
             LRESULT(0)
         }
         WM_LBUTTONDOWN => {
@@ -3153,8 +3289,27 @@ unsafe extern "system" fn reader_wnd_proc(
             LRESULT(0)
         }
         WM_MOUSEMOVE => {
+            if !state.tracking_mouse_leave {
+                let mut tme = TRACKMOUSEEVENT {
+                    cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32,
+                    dwFlags: TME_LEAVE,
+                    hwndTrack: hwnd,
+                    dwHoverTime: 0,
+                };
+                if unsafe { TrackMouseEvent(&mut tme) }.is_ok() {
+                    state.tracking_mouse_leave = true;
+                }
+            }
             let (x, y) = lparam_xy(lparam);
             state.on_mouse_move(x, y);
+            LRESULT(0)
+        }
+        WM_MOUSELEAVE => {
+            state.tracking_mouse_leave = false;
+            if !state.scrollbar_dragging && state.scrollbar_hovered {
+                state.scrollbar_hovered = false;
+                state.invalidate();
+            }
             LRESULT(0)
         }
         WM_LBUTTONUP => {
@@ -3162,11 +3317,21 @@ unsafe extern "system" fn reader_wnd_proc(
             state.on_mouse_up(x, y);
             LRESULT(0)
         }
+        WM_CAPTURECHANGED => {
+            if state.scrollbar_dragging || state.selecting {
+                state.scrollbar_dragging = false;
+                state.selecting = false;
+                state.invalidate();
+            }
+            LRESULT(0)
+        }
         WM_SETCURSOR => {
             let low = (lparam.0 & 0xFFFF) as u16;
             if low == 1 {
                 // HTCLIENT
-                let cur_id = if state.hovered_link.is_some() {
+                let cur_id = if state.scrollbar_dragging || state.scrollbar_hovered {
+                    IDC_ARROW
+                } else if state.hovered_link.is_some() {
                     IDC_HAND
                 } else {
                     IDC_IBEAM
@@ -3195,9 +3360,31 @@ fn _keep_types_referenced(_: POINT, _: COLORREF) {}
 
 #[cfg(test)]
 mod tests {
-    use super::{find_utf16_matches_ci, flatten_spans, resolve_local_image_path};
+    use super::{
+        SCROLLBAR_MARGIN_Y, ScrollbarGeometry, find_utf16_matches_ci, flatten_spans,
+        resolve_local_image_path,
+    };
     use crate::core::markdown::RichSpan;
     use std::path::Path;
+
+    #[test]
+    fn test_scrollbar_geometry_drag_mapping_and_bounds() {
+        assert!(ScrollbarGeometry::compute(800.0, 600.0, 500.0, 0.0).is_none());
+
+        let sb = ScrollbarGeometry::compute(800.0, 600.0, 2400.0, 900.0).unwrap();
+        assert!((sb.max_scroll - 1800.0).abs() < 0.01);
+        assert!((sb.scroll_y_for_thumb_top(SCROLLBAR_MARGIN_Y) - 0.0).abs() < 0.01);
+        assert!(
+            (sb.scroll_y_for_thumb_top(SCROLLBAR_MARGIN_Y + sb.track_span * 0.5) - 900.0).abs()
+                < 0.1
+        );
+        assert!(
+            (sb.scroll_y_for_thumb_top(SCROLLBAR_MARGIN_Y + sb.track_span) - 1800.0).abs() < 0.1
+        );
+        // 越界拖出视口上下边界应安全钳位在 [0, max_scroll]
+        assert_eq!(sb.scroll_y_for_thumb_top(-100.0), 0.0);
+        assert!((sb.scroll_y_for_thumb_top(9999.0) - 1800.0).abs() < 0.1);
+    }
 
     #[test]
     fn test_find_utf16_matches_ci_ascii_and_cjk_surrogate() {

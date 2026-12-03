@@ -93,6 +93,26 @@ impl FileHistory {
         self.normalize(now_secs);
     }
 
+    /// 删除指定下标的历史记录；下标有效并移除成功时返回 `true`。
+    pub fn remove_at(&mut self, index: usize) -> bool {
+        if index < self.entries.len() {
+            self.entries.remove(index);
+            true
+        } else {
+            false
+        }
+    }
+
+    /// 清空全部历史记录；原列表非空时返回 `true`。
+    pub fn clear(&mut self) -> bool {
+        if self.entries.is_empty() {
+            false
+        } else {
+            self.entries.clear();
+            true
+        }
+    }
+
     /// 按最近打开时间降序排列，过滤超过 7 天或空路径的条目并去重。
     pub fn normalize(&mut self, now_secs: u64) {
         self.entries.retain(|e| {
@@ -197,6 +217,43 @@ mod tests {
         let reloaded = FileHistory::load(&file, 1_700_000_100);
         assert_eq!(reloaded.entries.len(), 1);
         assert_eq!(reloaded.entries[0].file_name(), "中文笔记.md");
+
+        let _ = fs::remove_dir_all(&temp_dir);
+    }
+
+    #[test]
+    fn test_history_remove_at_and_clear_persist_atomically() {
+        let temp_dir = env::temp_dir().join(format!(
+            "mdreader_history_delete_test_{}_{}",
+            std::process::id(),
+            current_epoch_secs()
+        ));
+        fs::create_dir_all(&temp_dir).unwrap();
+        let file = temp_dir.join("history.json");
+
+        let now = 1_700_000_000u64;
+        let mut h = FileHistory::default();
+        h.record_open(Path::new(r"C:\notes\a.md"), now - 20);
+        h.record_open(Path::new(r"C:\notes\b.md"), now - 10);
+        h.record_open(Path::new(r"C:\notes\c.md"), now);
+
+        assert!(!h.remove_at(99));
+        assert!(h.remove_at(1));
+        assert_eq!(h.entries.len(), 2);
+        assert_eq!(h.entries[0].file_name(), "c.md");
+        assert_eq!(h.entries[1].file_name(), "a.md");
+
+        h.save(&file).unwrap();
+        let reloaded = FileHistory::load(&file, now + 5);
+        assert_eq!(reloaded.entries.len(), 2);
+        assert_eq!(reloaded.entries[0].file_name(), "c.md");
+        assert_eq!(reloaded.entries[1].file_name(), "a.md");
+
+        assert!(h.clear());
+        assert!(!h.clear());
+        h.save(&file).unwrap();
+        let reloaded_empty = FileHistory::load(&file, now + 10);
+        assert!(reloaded_empty.entries.is_empty());
 
         let _ = fs::remove_dir_all(&temp_dir);
     }

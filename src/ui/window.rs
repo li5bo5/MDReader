@@ -14,18 +14,37 @@ use std::path::{Path, PathBuf};
 use windows::Win32::Foundation::{
     COLORREF, ERROR_SUCCESS, HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM,
 };
+use windows::Win32::Graphics::Direct2D::Common::{
+    D2D_RECT_F, D2D1_ALPHA_MODE_IGNORE, D2D1_FIGURE_BEGIN_HOLLOW, D2D1_FIGURE_END_CLOSED,
+    D2D1_FIGURE_END_OPEN, D2D1_PIXEL_FORMAT,
+};
+use windows::Win32::Graphics::Direct2D::{
+    D2D1_ANTIALIAS_MODE_PER_PRIMITIVE, D2D1_CAP_STYLE_ROUND, D2D1_DRAW_TEXT_OPTIONS_CLIP,
+    D2D1_ELLIPSE, D2D1_FACTORY_TYPE_SINGLE_THREADED, D2D1_LINE_JOIN_ROUND,
+    D2D1_RENDER_TARGET_PROPERTIES, D2D1_RENDER_TARGET_TYPE_SOFTWARE,
+    D2D1_RENDER_TARGET_USAGE_NONE, D2D1_ROUNDED_RECT, D2D1_STROKE_STYLE_PROPERTIES,
+    D2D1_TEXT_ANTIALIAS_MODE_CLEARTYPE, D2D1CreateFactory, ID2D1DCRenderTarget, ID2D1Factory,
+    ID2D1RenderTarget, ID2D1StrokeStyle,
+};
+use windows::Win32::Graphics::DirectWrite::{
+    DWRITE_FACTORY_TYPE_SHARED, DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_NORMAL,
+    DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
+    DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_TRIMMING,
+    DWRITE_TRIMMING_GRANULARITY_CHARACTER, DWRITE_WORD_WRAPPING_NO_WRAP, DWriteCreateFactory,
+    IDWriteFactory, IDWriteTextFormat,
+};
 use windows::Win32::Graphics::Dwm::{
     DWMWA_USE_IMMERSIVE_DARK_MODE, DwmExtendFrameIntoClientArea, DwmSetWindowAttribute,
 };
+use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM;
 use windows::Win32::Graphics::Gdi::{
-    BeginPaint, BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, CreateFontW, CreatePen,
-    CreateSolidBrush, DT_CENTER, DT_END_ELLIPSIS, DT_NOPREFIX, DT_SINGLELINE, DT_VCENTER, DeleteDC,
-    DeleteObject, DrawTextW, Ellipse, EndPaint, FONT_CHARSET, FONT_CLIP_PRECISION,
-    FONT_OUTPUT_PRECISION, FONT_QUALITY, FillRect, GetMonitorInfoW, GetStockObject, HBRUSH, HDC,
-    HFONT, HGDIOBJ, HOLLOW_BRUSH, InvalidateRect, LineTo, MONITOR_DEFAULTTONEAREST, MONITORINFO,
-    MonitorFromWindow, MoveToEx, NULL_PEN, PAINTSTRUCT, PS_SOLID, RDW_ALLCHILDREN, RDW_ERASE,
-    RDW_FRAME, RDW_INVALIDATE, Rectangle, RedrawWindow, RoundRect, SRCCOPY, ScreenToClient,
-    SelectObject, SetBkColor, SetBkMode, SetTextColor, TRANSPARENT,
+    BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BeginPaint, BitBlt, CreateCompatibleDC,
+    CreateDIBSection, CreateFontW, CreateSolidBrush, DIB_RGB_COLORS, DeleteDC, DeleteObject,
+    EndPaint, FONT_CHARSET, FONT_CLIP_PRECISION, FONT_OUTPUT_PRECISION, FONT_QUALITY, FillRect,
+    GetMonitorInfoW, HBITMAP, HBRUSH, HDC, HFONT, HGDIOBJ, InvalidateRect,
+    MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow, PAINTSTRUCT, RDW_ALLCHILDREN,
+    RDW_ERASE, RDW_FRAME, RDW_INVALIDATE, RedrawWindow, SRCCOPY, ScreenToClient, SelectObject,
+    SetBkColor, SetBkMode, SetTextColor, TRANSPARENT,
 };
 use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress, LoadLibraryW};
 use windows::Win32::UI::Controls::{EM_SETSEL, MARGINS, WM_MOUSELEAVE};
@@ -50,17 +69,17 @@ use windows::Win32::UI::WindowsAndMessaging::{
     KillTimer, LR_DEFAULTCOLOR, LoadCursorW, MB_ICONERROR, MB_ICONINFORMATION, MB_ICONQUESTION,
     MB_ICONWARNING, MB_OK, MB_OKCANCEL, MB_YESNO, MB_YESNOCANCEL, MSG, MessageBoxW, MoveWindow,
     NCCALCSIZE_PARAMS, PostMessageW, PostQuitMessage, RegisterClassW, SM_CXSCREEN, SM_CYSCREEN,
-    SW_HIDE, SW_MAXIMIZE, SW_MINIMIZE,
-    SW_RESTORE, SW_SHOW, SWP_FRAMECHANGED, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SendMessageW,
-    SetCursor, SetTimer, SetWindowLongPtrW, SetWindowPos, SetWindowTextW, ShowWindow,
-    TranslateMessage, WM_ACTIVATE, WM_CLOSE, WM_COMMAND, WM_CREATE, WM_CTLCOLOREDIT, WM_CTLCOLORSTATIC, WM_DESTROY,
-    WM_DPICHANGED, WM_DROPFILES, WM_ERASEBKGND, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP,
-    WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCCALCSIZE, WM_NCHITTEST, WM_NCDESTROY, WM_NCMOUSEMOVE,
-    WM_PAINT, WM_PRINTCLIENT, WM_SETCURSOR, WM_SETFONT, WM_SETICON, WM_SETTINGCHANGE, WM_SIZE,
-    WM_TIMER, WNDCLASSW, WS_BORDER, WS_CHILD, WS_CLIPCHILDREN, WS_CLIPSIBLINGS, WS_EX_ACCEPTFILES,
-    WS_OVERLAPPEDWINDOW, WS_TABSTOP,
+    SW_HIDE, SW_MAXIMIZE, SW_MINIMIZE, SW_RESTORE, SW_SHOW, SWP_FRAMECHANGED, SWP_NOMOVE,
+    SWP_NOSIZE, SWP_NOZORDER, SendMessageW, SetCursor, SetTimer, SetWindowLongPtrW, SetWindowPos,
+    SetWindowTextW, ShowWindow, TranslateMessage, WM_ACTIVATE, WM_CLOSE, WM_COMMAND, WM_CREATE,
+    WM_CTLCOLOREDIT, WM_CTLCOLORSTATIC, WM_DESTROY, WM_DPICHANGED, WM_DROPFILES, WM_ERASEBKGND,
+    WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCCALCSIZE,
+    WM_NCHITTEST, WM_NCDESTROY, WM_NCMOUSEMOVE, WM_PAINT, WM_PRINTCLIENT, WM_SETCURSOR, WM_SETFONT,
+    WM_SETICON, WM_SETTINGCHANGE, WM_SIZE, WM_TIMER, WNDCLASSW, WS_BORDER, WS_CHILD,
+    WS_CLIPCHILDREN, WS_CLIPSIBLINGS, WS_EX_ACCEPTFILES, WS_OVERLAPPEDWINDOW, WS_TABSTOP,
 };
-use windows::core::{HRESULT, PCWSTR, PWSTR, w};
+use windows::core::{HRESULT, Interface, PCWSTR, PWSTR, w};
+use windows_numerics::Vector2;
 
 use crate::core::config::{
     AppConfig, ConfigLoadResult, ConfigWatcher, load_config_with_source, resolve_config_path,
@@ -77,7 +96,8 @@ use crate::ui::sidebar::{SIDEBAR_WIDTH_DIP, SidebarView};
 use crate::ui::theme::{RgbColor, ThemePalette};
 use crate::ui::{
     APP_DISPLAY_NAME, APP_REPO_URL, APP_VERSION, AppMode, IDC_FIND_INPUT, IDC_FIND_STATUS,
-    IDC_READER, WM_APP_READER_SCROLLED, WM_APP_SIDEBAR_HISTORY_OPEN, WM_APP_SIDEBAR_OUTLINE_JUMP,
+    IDC_READER, WM_APP_READER_SCROLLED, WM_APP_SIDEBAR_HISTORY_CLEAR,
+    WM_APP_SIDEBAR_HISTORY_DELETE, WM_APP_SIDEBAR_HISTORY_OPEN, WM_APP_SIDEBAR_OUTLINE_JUMP,
 };
 
 /// 主窗口类名称。
@@ -222,6 +242,67 @@ fn rect_contains(rc: &RECT, x: i32, y: i32) -> bool {
     x >= rc.left && x < rc.right && y >= rc.top && y < rc.bottom
 }
 
+/// 标题栏软件双缓冲 32bpp DIBSection（供 Direct2D `ID2D1DCRenderTarget` 零锯齿绘制与离屏 `WM_PRINTCLIENT` 复用）。
+struct ChromeBackBuffer {
+    mem_dc: HDC,
+    bitmap: HBITMAP,
+    old_obj: HGDIOBJ,
+    width: i32,
+    height: i32,
+}
+
+impl ChromeBackBuffer {
+    fn new(width: i32, height: i32) -> Option<Self> {
+        let w = width.max(1);
+        let h = height.max(1);
+        let mem_dc = unsafe { CreateCompatibleDC(None) };
+        if mem_dc.is_invalid() || mem_dc.0.is_null() {
+            return None;
+        }
+        let bmi = BITMAPINFO {
+            bmiHeader: BITMAPINFOHEADER {
+                biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+                biWidth: w,
+                biHeight: -h,
+                biPlanes: 1,
+                biBitCount: 32,
+                biCompression: BI_RGB.0,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let mut bits: *mut c_void = std::ptr::null_mut();
+        let Ok(bitmap) =
+            (unsafe { CreateDIBSection(Some(mem_dc), &bmi, DIB_RGB_COLORS, &mut bits, None, 0) })
+        else {
+            let _ = unsafe { DeleteDC(mem_dc) };
+            return None;
+        };
+        let old_obj = unsafe { SelectObject(mem_dc, HGDIOBJ(bitmap.0)) };
+        Some(Self {
+            mem_dc,
+            bitmap,
+            old_obj,
+            width: w,
+            height: h,
+        })
+    }
+}
+
+impl Drop for ChromeBackBuffer {
+    fn drop(&mut self) {
+        unsafe {
+            if !self.mem_dc.is_invalid() && !self.mem_dc.0.is_null() {
+                let _ = SelectObject(self.mem_dc, self.old_obj);
+                if !self.bitmap.is_invalid() && !self.bitmap.0.is_null() {
+                    let _ = DeleteObject(HGDIOBJ(self.bitmap.0));
+                }
+                let _ = DeleteDC(self.mem_dc);
+            }
+        }
+    }
+}
+
 /// 主窗口运行时完整状态。
 struct MainWindowState {
     hwnd: HWND,
@@ -248,11 +329,17 @@ struct MainWindowState {
     pressed_btn: Option<TitleBtn>,
     tracking_mouse_leave: bool,
 
+    // 标题栏 Direct2D / DirectWrite 软件抗锯齿绘图资源（复用已加载 DLL，零额外工作集膨胀）
+    d2d_factory: Option<ID2D1Factory>,
+    dwrite_factory: Option<IDWriteFactory>,
+    round_stroke: Option<ID2D1StrokeStyle>,
+    chrome_dc_rt: Option<ID2D1DCRenderTarget>,
+    chrome_back_buffer: Option<ChromeBackBuffer>,
+
     // 查找栏控件与字体/图标资源
     txt_find: HWND,
     lbl_find_status: HWND,
     ui_font: HFONT,
-    ui_font_bold: HFONT,
     cached_font_dpi: u32,
     icon_big: HICON,
     icon_small: HICON,
@@ -309,11 +396,9 @@ impl MainWindowState {
         let dpi = self.dpi_u32();
         if self.cached_font_dpi != dpi || self.ui_font.is_invalid() || self.ui_font.0.is_null() {
             unsafe {
-                for f in [&mut self.ui_font, &mut self.ui_font_bold] {
-                    if !f.is_invalid() && !f.0.is_null() {
-                        let _ = DeleteObject(HGDIOBJ(f.0));
-                        *f = HFONT::default();
-                    }
+                if !self.ui_font.is_invalid() && !self.ui_font.0.is_null() {
+                    let _ = DeleteObject(HGDIOBJ(self.ui_font.0));
+                    self.ui_font = HFONT::default();
                 }
                 let font_h = -self.dip(13);
                 self.ui_font = CreateFontW(
@@ -322,22 +407,6 @@ impl MainWindowState {
                     0,
                     0,
                     400,
-                    0,
-                    0,
-                    0,
-                    FONT_CHARSET(1),
-                    FONT_OUTPUT_PRECISION(0),
-                    FONT_CLIP_PRECISION(0),
-                    FONT_QUALITY(5),
-                    0,
-                    w!("Microsoft YaHei UI"),
-                );
-                self.ui_font_bold = CreateFontW(
-                    font_h,
-                    0,
-                    0,
-                    0,
-                    600,
                     0,
                     0,
                     0,
@@ -373,6 +442,93 @@ impl MainWindowState {
         }
     }
 
+    fn ensure_chrome_d2d(&mut self) -> Option<(ID2D1Factory, IDWriteFactory, ID2D1DCRenderTarget)> {
+        if self.d2d_factory.is_none() {
+            self.d2d_factory =
+                unsafe { D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None) }.ok();
+        }
+        if self.dwrite_factory.is_none() {
+            self.dwrite_factory = unsafe { DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED) }.ok();
+        }
+        let factory = self.d2d_factory.clone()?;
+        let dwrite = self.dwrite_factory.clone()?;
+
+        if self.round_stroke.is_none() {
+            let props = D2D1_STROKE_STYLE_PROPERTIES {
+                startCap: D2D1_CAP_STYLE_ROUND,
+                endCap: D2D1_CAP_STYLE_ROUND,
+                dashCap: D2D1_CAP_STYLE_ROUND,
+                lineJoin: D2D1_LINE_JOIN_ROUND,
+                miterLimit: 10.0,
+                ..Default::default()
+            };
+            self.round_stroke = unsafe { factory.CreateStrokeStyle(&props, None) }.ok();
+        }
+
+        if self.chrome_dc_rt.is_none() {
+            let props = D2D1_RENDER_TARGET_PROPERTIES {
+                r#type: D2D1_RENDER_TARGET_TYPE_SOFTWARE,
+                pixelFormat: D2D1_PIXEL_FORMAT {
+                    format: DXGI_FORMAT_B8G8R8A8_UNORM,
+                    alphaMode: D2D1_ALPHA_MODE_IGNORE,
+                },
+                dpiX: 96.0,
+                dpiY: 96.0,
+                usage: D2D1_RENDER_TARGET_USAGE_NONE,
+                minLevel: Default::default(),
+            };
+            self.chrome_dc_rt = unsafe { factory.CreateDCRenderTarget(&props) }.ok();
+        }
+        let dc_rt = self.chrome_dc_rt.clone()?;
+        Some((factory, dwrite, dc_rt))
+    }
+
+    fn create_chrome_text_format(
+        dwrite: &IDWriteFactory,
+        size_px: f32,
+        bold: bool,
+        centered: bool,
+        ellipsis: bool,
+    ) -> Option<IDWriteTextFormat> {
+        let fmt = unsafe {
+            dwrite
+                .CreateTextFormat(
+                    w!("Microsoft YaHei UI"),
+                    None,
+                    if bold {
+                        DWRITE_FONT_WEIGHT_SEMI_BOLD
+                    } else {
+                        DWRITE_FONT_WEIGHT_NORMAL
+                    },
+                    DWRITE_FONT_STYLE_NORMAL,
+                    DWRITE_FONT_STRETCH_NORMAL,
+                    size_px,
+                    w!("zh-CN"),
+                )
+                .ok()?
+        };
+        unsafe {
+            let _ = fmt.SetTextAlignment(if centered {
+                DWRITE_TEXT_ALIGNMENT_CENTER
+            } else {
+                DWRITE_TEXT_ALIGNMENT_LEADING
+            });
+            let _ = fmt.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+            let _ = fmt.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
+            if ellipsis {
+                let trim = DWRITE_TRIMMING {
+                    granularity: DWRITE_TRIMMING_GRANULARITY_CHARACTER,
+                    delimiter: 0,
+                    delimiterCount: 0,
+                };
+                if let Ok(sign) = dwrite.CreateEllipsisTrimmingSign(&fmt) {
+                    let _ = fmt.SetTrimming(&trim, &sign);
+                }
+            }
+        }
+        Some(fmt)
+    }
+
     fn rebuild_gdi_brushes(&mut self) {
         unsafe {
             for b in [
@@ -403,6 +559,7 @@ impl MainWindowState {
         let btn_y = self.dip(6);
         let btn_h = tb_h - btn_y * 2;
         let sys_w = self.dip(46);
+        let left_guard = self.dip(300);
 
         match btn {
             TitleBtn::SidebarToggle => {
@@ -415,37 +572,37 @@ impl MainWindowState {
                 }
             }
             TitleBtn::Open => {
-                let x = self.dip(78);
+                let x = self.dip(81);
                 RECT {
                     left: x,
                     top: btn_y,
-                    right: x + self.dip(52),
+                    right: x + self.dip(66),
                     bottom: btn_y + btn_h,
                 }
             }
             TitleBtn::ModePrimary => {
-                let x = self.dip(134);
+                let x = self.dip(153);
                 RECT {
                     left: x,
                     top: btn_y,
-                    right: x + self.dip(52),
+                    right: x + self.dip(66),
                     bottom: btn_y + btn_h,
                 }
             }
             TitleBtn::CloseApp => {
-                let x = self.dip(190);
+                let x = self.dip(225);
                 RECT {
                     left: x,
                     top: btn_y,
-                    right: x + self.dip(52),
+                    right: x + self.dip(66),
                     bottom: btn_y + btn_h,
                 }
             }
             TitleBtn::About => {
-                let min_left = (client_w - sys_w * 3).max(self.dip(250));
+                let min_left = (client_w - sys_w * 3).max(left_guard);
                 let about_w = self.dip(30);
                 let right = min_left - self.dip(6);
-                let left = (right - about_w).max(self.dip(250));
+                let left = (right - about_w).max(left_guard);
                 RECT {
                     left,
                     top: btn_y,
@@ -454,19 +611,19 @@ impl MainWindowState {
                 }
             }
             TitleBtn::WinMin => RECT {
-                left: (client_w - sys_w * 3).max(self.dip(250)),
+                left: (client_w - sys_w * 3).max(left_guard),
                 top: 0,
-                right: (client_w - sys_w * 2).max(self.dip(250)),
+                right: (client_w - sys_w * 2).max(left_guard),
                 bottom: tb_h,
             },
             TitleBtn::WinMax => RECT {
-                left: (client_w - sys_w * 2).max(self.dip(250)),
+                left: (client_w - sys_w * 2).max(left_guard),
                 top: 0,
-                right: (client_w - sys_w).max(self.dip(250)),
+                right: (client_w - sys_w).max(left_guard),
                 bottom: tb_h,
             },
             TitleBtn::WinClose => RECT {
-                left: (client_w - sys_w).max(self.dip(250)),
+                left: (client_w - sys_w).max(left_guard),
                 top: 0,
                 right: client_w,
                 bottom: tb_h,
@@ -559,7 +716,7 @@ impl MainWindowState {
             }
         }
 
-        // 创建左侧大纲/历史目录栏（默认展开并停留在「大纲」Tab）
+        // 创建左侧大纲/历史目录栏（默认收起隐藏，展开后默认停留在「大纲」Tab）
         let mut sidebar = SidebarView::create(self.hwnd, self.instance, self.palette)?;
         sidebar.set_history(self.file_history.entries.clone(), None);
         self.sidebar = Some(sidebar);
@@ -1230,7 +1387,7 @@ impl MainWindowState {
         );
     }
 
-    /// 双缓冲绘制融合式自绘标题栏（Logo + 侧边栏折叠图标 + 3 个汉字模式按钮 + 文档标题 + 右侧系统控制按钮）。
+    /// 使用 Direct2D 软件双缓冲零锯齿绘制融合式标题栏（Logo + 侧边栏胶囊 + 3 枚带微矢量图标胶囊按钮 + 文档标题 + 关于与系统控制按钮）。
     fn paint_chrome(&mut self, target_dc: HDC) {
         self.ensure_dpi_resources();
         let mut rc = RECT::default();
@@ -1241,467 +1398,941 @@ impl MainWindowState {
         let ch = (rc.bottom - rc.top).max(1);
         let tb_h = self.titlebar_height_px();
         let fb_h = self.findbar_height_px();
-        let chrome_bot = (tb_h + fb_h).min(ch);
+        let chrome_bot = (tb_h + fb_h).min(ch).max(1);
 
-        unsafe {
-            let mem_dc = CreateCompatibleDC(Some(target_dc));
-            if !mem_dc.is_invalid() && !mem_dc.0.is_null() {
-                let bmp = CreateCompatibleBitmap(target_dc, cw, chrome_bot.max(1));
-                if !bmp.is_invalid() && !bmp.0.is_null() {
-                    let old_bmp = SelectObject(mem_dc, HGDIOBJ(bmp.0));
-                    let _ = SetBkMode(mem_dc, TRANSPARENT);
+        let need_realloc = match &self.chrome_back_buffer {
+            Some(bb) => bb.width != cw || bb.height != chrome_bot,
+            None => true,
+        };
+        if need_realloc {
+            self.chrome_back_buffer = ChromeBackBuffer::new(cw, chrome_bot);
+        }
 
-                    // 1. 标题栏背景与底部分隔细线
-                    let full_tb = RECT {
-                        left: 0,
-                        top: 0,
-                        right: cw,
-                        bottom: chrome_bot,
-                    };
-                    FillRect(mem_dc, &full_tb, self.brush_toolbar);
-
-                    let tb_sep = RECT {
-                        left: 0,
-                        top: (tb_h - 1).max(0),
-                        right: cw,
-                        bottom: tb_h,
-                    };
-                    FillRect(mem_dc, &tb_sep, self.brush_border);
-                    if fb_h > 0 {
-                        let fb_sep = RECT {
-                            left: 0,
-                            top: (chrome_bot - 1).max(0),
-                            right: cw,
-                            bottom: chrome_bot,
-                        };
-                        FillRect(mem_dc, &fb_sep, self.brush_border);
-                    }
-
-                    // 2. 左上角 Logo 图标
-                    let logo_px = self.dip(20).max(16);
-                    let logo_x = self.dip(12);
-                    let logo_y = (tb_h - logo_px) / 2;
-                    if !self.icon_logo.is_invalid() && !self.icon_logo.0.is_null() {
-                        let _ = DrawIconEx(
-                            mem_dc,
-                            logo_x,
-                            logo_y,
-                            self.icon_logo,
-                            logo_px,
-                            logo_px,
-                            0,
-                            None,
-                            DI_NORMAL,
-                        );
-                    }
-
-                    // 3. 通用圆角悬停画刷准备
-                    let hover_bg = if self.palette.is_dark {
-                        self.palette.toolbar_bg.blend(RgbColor::new(255, 255, 255), 0.10)
-                    } else {
-                        self.palette.toolbar_bg.blend(RgbColor::new(0, 0, 0), 0.065)
-                    };
-                    let press_bg = if self.palette.is_dark {
-                        self.palette.toolbar_bg.blend(RgbColor::new(255, 255, 255), 0.16)
-                    } else {
-                        self.palette.toolbar_bg.blend(RgbColor::new(0, 0, 0), 0.11)
-                    };
-                    let hover_brush = CreateSolidBrush(hover_bg.to_colorref());
-                    let press_brush = CreateSolidBrush(press_bg.to_colorref());
-                    let null_pen = GetStockObject(NULL_PEN);
-                    let hollow_brush = GetStockObject(HOLLOW_BRUSH);
-                    let radius = self.dip(6);
-
-                    // 4. 绘制紧贴 Logo 的「侧边栏折叠/展开矢量图标按钮」（无汉字，还原参考图）
-                    let sb_rc = self.titlebar_button_rect(TitleBtn::SidebarToggle, cw);
-                    let sb_open = self.sidebar.as_ref().is_some_and(SidebarView::is_visible);
-                    if self.hovered_btn == Some(TitleBtn::SidebarToggle)
-                        || self.pressed_btn == Some(TitleBtn::SidebarToggle)
-                    {
-                        let old_p = SelectObject(mem_dc, null_pen);
-                        let old_b = SelectObject(
-                            mem_dc,
-                            HGDIOBJ(
-                                if self.pressed_btn == Some(TitleBtn::SidebarToggle) {
-                                    press_brush.0
-                                } else {
-                                    hover_brush.0
-                                },
-                            ),
-                        );
-                        let _ = RoundRect(
-                            mem_dc,
-                            sb_rc.left,
-                            sb_rc.top,
-                            sb_rc.right,
-                            sb_rc.bottom,
-                            radius,
-                            radius,
-                        );
-                        let _ = SelectObject(mem_dc, old_b);
-                        let _ = SelectObject(mem_dc, old_p);
-                    }
-                    self.draw_sidebar_toggle_icon(mem_dc, &sb_rc, sb_open);
-
-                    // 分隔竖线（在侧边栏图标按钮与 3 个汉字按钮之间）
-                    let vsep_x = self.dip(73);
-                    let vsep = RECT {
-                        left: vsep_x,
-                        top: self.dip(12),
-                        right: vsep_x + 1,
-                        bottom: tb_h - self.dip(12),
-                    };
-                    FillRect(mem_dc, &vsep, self.brush_border);
-
-                    // 5. 绘制三个汉字按钮：阅读态（打开 / 修改 / 关闭），编辑态（打开 / 保存 / 关闭）
-                    let primary_label = match self.mode {
-                        AppMode::Reading => "修改",
-                        AppMode::Editing => "保存",
-                    };
-                    let text_buttons = [
-                        (TitleBtn::Open, "打开", false),
-                        (TitleBtn::ModePrimary, primary_label, self.mode == AppMode::Editing),
-                        (TitleBtn::CloseApp, "关闭", false),
-                    ];
-                    for (btn_kind, label, emphasize) in text_buttons {
-                        let brc = self.titlebar_button_rect(btn_kind, cw);
-                        let is_hov = self.hovered_btn == Some(btn_kind);
-                        let is_prs = self.pressed_btn == Some(btn_kind);
-
-                        if is_hov || is_prs || (emphasize && self.dirty) {
-                            let custom_accent_bg = self.palette.toolbar_bg.blend(
-                                self.palette.link,
-                                if self.palette.is_dark { 0.22 } else { 0.12 },
-                            );
-                            let accent_br = CreateSolidBrush(custom_accent_bg.to_colorref());
-                            let old_p = SelectObject(mem_dc, null_pen);
-                            let chosen_br = if is_prs {
-                                press_brush.0
-                            } else if is_hov {
-                                hover_brush.0
-                            } else {
-                                accent_br.0
-                            };
-                            let old_b = SelectObject(mem_dc, HGDIOBJ(chosen_br));
-                            let _ = RoundRect(
-                                mem_dc,
-                                brc.left,
-                                brc.top,
-                                brc.right,
-                                brc.bottom,
-                                radius,
-                                radius,
-                            );
-                            let _ = SelectObject(mem_dc, old_b);
-                            let _ = SelectObject(mem_dc, old_p);
-                            let _ = DeleteObject(HGDIOBJ(accent_br.0));
-                        }
-
-                        let old_f = SelectObject(
-                            mem_dc,
-                            HGDIOBJ(if emphasize {
-                                self.ui_font_bold.0
-                            } else {
-                                self.ui_font.0
-                            }),
-                        );
-                        let txt_col = if emphasize {
-                            self.palette.link
-                        } else {
-                            self.palette.text
-                        };
-                        SetTextColor(mem_dc, txt_col.to_colorref());
-                        let mut trc = brc;
-                        let mut wide: Vec<u16> = label.encode_utf16().collect();
-                        let _ = DrawTextW(
-                            mem_dc,
-                            &mut wide,
-                            &mut trc,
-                            DT_SINGLELINE | DT_CENTER | DT_VCENTER | DT_NOPREFIX,
-                        );
-                        let _ = SelectObject(mem_dc, old_f);
-                    }
-
-                    // 6. 中间区域柔和展示当前文档文件名（窗口过窄时自动收缩避让）
-                    let about_rc = self.titlebar_button_rect(TitleBtn::About, cw);
-                    let title_left = self.dip(252);
-                    let right_guard = if about_rc.right > about_rc.left {
-                        about_rc.left - self.dip(8)
-                    } else {
-                        cw - self.dip(46) * 3 - self.dip(12)
-                    };
-                    let title_right = right_guard.max(title_left);
-                    if title_right - title_left >= self.dip(80) && self.current_doc.is_some() {
-                        let doc_title = self.current_display_filename();
-                        let old_f = SelectObject(mem_dc, HGDIOBJ(self.ui_font.0));
-                        SetTextColor(mem_dc, self.palette.muted_text.to_colorref());
-                        let mut drc = RECT {
-                            left: title_left,
-                            top: 0,
-                            right: title_right,
-                            bottom: tb_h,
-                        };
-                        let mut wide: Vec<u16> = doc_title.encode_utf16().collect();
-                        let _ = DrawTextW(
-                            mem_dc,
-                            &mut wide,
-                            &mut drc,
-                            DT_SINGLELINE | DT_CENTER | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX,
-                        );
-                        let _ = SelectObject(mem_dc, old_f);
-                    }
-
-                    // 6.5 最小化左侧「关于 ⓘ」矢量图标按钮（展示版本与仓库地址）
-                    if about_rc.right - about_rc.left >= self.dip(22) {
-                        let is_hov = self.hovered_btn == Some(TitleBtn::About);
-                        let is_prs = self.pressed_btn == Some(TitleBtn::About);
-                        if is_hov || is_prs {
-                            let old_p = SelectObject(mem_dc, null_pen);
-                            let old_b = SelectObject(
-                                mem_dc,
-                                HGDIOBJ(if is_prs {
-                                    press_brush.0
-                                } else {
-                                    hover_brush.0
-                                }),
-                            );
-                            let _ = RoundRect(
-                                mem_dc,
-                                about_rc.left,
-                                about_rc.top,
-                                about_rc.right,
-                                about_rc.bottom,
-                                radius,
-                                radius,
-                            );
-                            let _ = SelectObject(mem_dc, old_b);
-                            let _ = SelectObject(mem_dc, old_p);
-                        }
-                        self.draw_about_icon(mem_dc, &about_rc, is_hov || is_prs);
-                    }
-
-                    // 7. 右上角三个标准系统窗口控制按钮（最小化 / 最大化或还原 / 关闭）
-                    let close_red = RgbColor::new(0xE8, 0x11, 0x23);
-                    let close_red_brush = CreateSolidBrush(close_red.to_colorref());
-                    let is_maximized = IsZoomed(self.hwnd).as_bool();
-
-                    for sys_btn in [TitleBtn::WinMin, TitleBtn::WinMax, TitleBtn::WinClose] {
-                        let src = self.titlebar_button_rect(sys_btn, cw);
-                        if src.right <= src.left {
-                            continue;
-                        }
-                        let is_hov = self.hovered_btn == Some(sys_btn);
-                        let is_prs = self.pressed_btn == Some(sys_btn);
-                        let is_close = sys_btn == TitleBtn::WinClose;
-
-                        if is_hov || is_prs {
-                            let bg_br = if is_close {
-                                close_red_brush
-                            } else if is_prs {
-                                press_brush
-                            } else {
-                                hover_brush
-                            };
-                            let fill_rc = RECT {
-                                left: src.left,
-                                top: src.top,
-                                right: src.right,
-                                bottom: (src.bottom - 1).max(src.top),
-                            };
-                            FillRect(mem_dc, &fill_rc, bg_br);
-                        }
-
-                        let icon_col = if is_close && (is_hov || is_prs) {
-                            RgbColor::new(255, 255, 255)
-                        } else {
-                            self.palette.text
-                        };
-                        let pen_w = self.dip(1).max(1);
-                        let icon_pen = CreatePen(PS_SOLID, pen_w, icon_col.to_colorref());
-                        let old_p = SelectObject(mem_dc, HGDIOBJ(icon_pen.0));
-                        let old_b = SelectObject(mem_dc, hollow_brush);
-
-                        let cx = (src.left + src.right) / 2;
-                        let cy = (src.top + src.bottom) / 2;
-                        let half = self.dip(5);
-
-                        match sys_btn {
-                            TitleBtn::WinMin => {
-                                let _ = MoveToEx(mem_dc, cx - half, cy, None);
-                                let _ = LineTo(mem_dc, cx + half, cy);
-                            }
-                            TitleBtn::WinMax => {
-                                if is_maximized {
-                                    let off = self.dip(2).max(2);
-                                    // 后方框顶边与右边
-                                    let _ = MoveToEx(
-                                        mem_dc,
-                                        cx - half + off,
-                                        cy - half,
-                                        None,
-                                    );
-                                    let _ = LineTo(mem_dc, cx + half, cy - half);
-                                    let _ = LineTo(mem_dc, cx + half, cy + half - off);
-                                    // 前方完整小方框
-                                    let _ = Rectangle(
-                                        mem_dc,
-                                        cx - half,
-                                        cy - half + off,
-                                        cx + half - off + 1,
-                                        cy + half + 1,
-                                    );
-                                } else {
-                                    let _ = Rectangle(
-                                        mem_dc,
-                                        cx - half,
-                                        cy - half,
-                                        cx + half,
-                                        cy + half,
-                                    );
-                                }
-                            }
-                            TitleBtn::WinClose => {
-                                let _ = MoveToEx(mem_dc, cx - half, cy - half, None);
-                                let _ = LineTo(mem_dc, cx + half + 1, cy + half + 1);
-                                let _ = MoveToEx(mem_dc, cx + half, cy - half, None);
-                                let _ = LineTo(mem_dc, cx - half - 1, cy + half + 1);
-                            }
-                            _ => {}
-                        }
-
-                        let _ = SelectObject(mem_dc, old_b);
-                        let _ = SelectObject(mem_dc, old_p);
-                        let _ = DeleteObject(HGDIOBJ(icon_pen.0));
-                    }
-
-                    let _ = DeleteObject(HGDIOBJ(close_red_brush.0));
-                    let _ = DeleteObject(HGDIOBJ(hover_brush.0));
-                    let _ = DeleteObject(HGDIOBJ(press_brush.0));
-
-                    let _ = BitBlt(
-                        target_dc,
-                        0,
-                        0,
-                        cw,
-                        chrome_bot.max(1),
-                        Some(mem_dc),
-                        0,
-                        0,
-                        SRCCOPY,
-                    );
-                    let _ = SelectObject(mem_dc, old_bmp);
-                    let _ = DeleteObject(HGDIOBJ(bmp.0));
+        if let Some(mem_dc) = self.chrome_back_buffer.as_ref().map(|b| b.mem_dc)
+            && let Some((factory, dwrite, dc_rt)) = self.ensure_chrome_d2d()
+        {
+            let bind_rc = RECT {
+                left: 0,
+                top: 0,
+                right: cw,
+                bottom: chrome_bot,
+            };
+            if unsafe { dc_rt.BindDC(mem_dc, &bind_rc) }.is_ok() {
+                let rt: ID2D1RenderTarget = dc_rt.cast().unwrap();
+                let draw_ok = self.render_chrome_d2d(&factory, &dwrite, &rt, cw, tb_h, fb_h, chrome_bot);
+                if draw_ok.is_err() {
+                    self.chrome_dc_rt = None;
                 }
-                let _ = DeleteDC(mem_dc);
             }
 
-            if ch > chrome_bot {
-                let body_rect = RECT {
-                    left: 0,
-                    top: chrome_bot,
-                    right: cw,
-                    bottom: ch,
-                };
+            // 左上角 Logo 透明抗锯齿图标（直接绘制在 mem_dc 上，与 Direct2D 画面一起一次 BitBlt 上屏）
+            let logo_px = self.dip(20).max(16);
+            let logo_x = self.dip(12);
+            let logo_y = (tb_h - logo_px) / 2;
+            if !self.icon_logo.is_invalid() && !self.icon_logo.0.is_null() {
+                unsafe {
+                    let _ = DrawIconEx(
+                        mem_dc,
+                        logo_x,
+                        logo_y,
+                        self.icon_logo,
+                        logo_px,
+                        logo_px,
+                        0,
+                        None,
+                        DI_NORMAL,
+                    );
+                }
+            }
+
+            unsafe {
+                let _ = BitBlt(target_dc, 0, 0, cw, chrome_bot, Some(mem_dc), 0, 0, SRCCOPY);
+            }
+        } else {
+            let full_tb = RECT {
+                left: 0,
+                top: 0,
+                right: cw,
+                bottom: chrome_bot,
+            };
+            unsafe {
+                FillRect(target_dc, &full_tb, self.brush_toolbar);
+            }
+        }
+
+        if ch > chrome_bot {
+            let body_rect = RECT {
+                left: 0,
+                top: chrome_bot,
+                right: cw,
+                bottom: ch,
+            };
+            unsafe {
                 FillRect(target_dc, &body_rect, self.brush_bg);
             }
         }
     }
 
-    /// 绘制最小化按钮左侧的「关于 ⓘ」圆圈信息矢量图标。
-    unsafe fn draw_about_icon(&self, hdc: HDC, btn_rc: &RECT, active: bool) {
-        let stroke_w = ((1.4 * self.dpi_scale()).round() as i32).max(1);
-        let color = if active {
-            self.palette.heading_text
-        } else {
-            self.palette.muted_text
-        };
+    #[allow(clippy::too_many_arguments)]
+    fn render_chrome_d2d(
+        &self,
+        factory: &ID2D1Factory,
+        dwrite: &IDWriteFactory,
+        rt: &ID2D1RenderTarget,
+        cw: i32,
+        tb_h: i32,
+        fb_h: i32,
+        chrome_bot: i32,
+    ) -> windows::core::Result<()> {
+        let s = self.dpi_scale();
+        let stroke = self.round_stroke.as_ref();
+        let cw_f = cw as f32;
+        let tb_h_f = tb_h as f32;
+        let chrome_bot_f = chrome_bot as f32;
+
         unsafe {
-            let pen = CreatePen(PS_SOLID, stroke_w, color.to_colorref());
-            let dot_brush = CreateSolidBrush(color.to_colorref());
-            let old_pen = SelectObject(hdc, HGDIOBJ(pen.0));
-            let old_brush = SelectObject(hdc, GetStockObject(HOLLOW_BRUSH));
+            rt.BeginDraw();
+            rt.SetAntialiasMode(D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+            rt.SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_CLEARTYPE);
+            rt.Clear(Some(&self.palette.toolbar_bg.to_d2d(1.0)));
 
-            let cx = (btn_rc.left + btn_rc.right) / 2;
-            let cy = (btn_rc.top + btn_rc.bottom) / 2;
-            let r = self.dip(7).max(6);
+            let border_br = rt.CreateSolidColorBrush(&self.palette.toolbar_border.to_d2d(1.0), None)?;
+            let text_br = rt.CreateSolidColorBrush(&self.palette.text.to_d2d(1.0), None)?;
+            let heading_br = rt.CreateSolidColorBrush(&self.palette.heading_text.to_d2d(1.0), None)?;
+            let muted_br = rt.CreateSolidColorBrush(&self.palette.muted_text.to_d2d(1.0), None)?;
+            let link_br = rt.CreateSolidColorBrush(&self.palette.link.to_d2d(1.0), None)?;
+            let error_br = rt.CreateSolidColorBrush(&self.palette.error_text.to_d2d(1.0), None)?;
 
-            // 外圆环
-            let _ = Ellipse(hdc, cx - r, cy - r, cx + r, cy + r);
+            // 1. 标题栏与查找栏底部分隔细线
+            rt.FillRectangle(
+                &D2D_RECT_F {
+                    left: 0.0,
+                    top: (tb_h_f - 1.0).max(0.0),
+                    right: cw_f,
+                    bottom: tb_h_f,
+                },
+                &border_br,
+            );
+            if fb_h > 0 {
+                rt.FillRectangle(
+                    &D2D_RECT_F {
+                        left: 0.0,
+                        top: (chrome_bot_f - 1.0).max(0.0),
+                        right: cw_f,
+                        bottom: chrome_bot_f,
+                    },
+                    &border_br,
+                );
+            }
 
-            // 顶部圆点（'i' 的点）
-            let dot_r = self.dip(1).max(1);
-            let dot_y = cy - self.dip(3);
-            let _ = SelectObject(hdc, HGDIOBJ(dot_brush.0));
-            let _ = SelectObject(hdc, GetStockObject(NULL_PEN));
-            let _ = Ellipse(
-                hdc,
-                cx - dot_r,
-                dot_y - dot_r,
-                cx + dot_r + 1,
-                dot_y + dot_r + 1,
+            // 通用胶囊配色（随明暗主题与自定义 palette 自动协调）
+            let rest_fill = if self.palette.is_dark {
+                self.palette.toolbar_bg.blend(RgbColor::new(255, 255, 255), 0.055)
+            } else {
+                self.palette.toolbar_bg.blend(RgbColor::new(255, 255, 255), 0.62)
+            };
+            let hover_fill = if self.palette.is_dark {
+                self.palette.toolbar_bg.blend(RgbColor::new(255, 255, 255), 0.125)
+            } else {
+                self.palette.toolbar_bg.blend(RgbColor::new(255, 255, 255), 0.92)
+            };
+            let press_fill = if self.palette.is_dark {
+                self.palette.toolbar_bg.blend(RgbColor::new(255, 255, 255), 0.175)
+            } else {
+                self.palette.toolbar_bg.blend(RgbColor::new(0, 0, 0), 0.045)
+            };
+            let ghost_hover = if self.palette.is_dark {
+                self.palette.toolbar_bg.blend(RgbColor::new(255, 255, 255), 0.10)
+            } else {
+                self.palette.toolbar_bg.blend(RgbColor::new(0, 0, 0), 0.055)
+            };
+            let ghost_press = if self.palette.is_dark {
+                self.palette.toolbar_bg.blend(RgbColor::new(255, 255, 255), 0.16)
+            } else {
+                self.palette.toolbar_bg.blend(RgbColor::new(0, 0, 0), 0.10)
+            };
+            let hover_border = self.palette.toolbar_border.blend(self.palette.text, 0.22);
+            let press_border = self.palette.toolbar_border.blend(self.palette.text, 0.30);
+            let radius = 7.0 * s;
+
+            // 2. 侧边栏折叠/展开图标胶囊按钮
+            let sb_rc = self.titlebar_button_rect(TitleBtn::SidebarToggle, cw);
+            let sb_open = self.sidebar.as_ref().is_some_and(SidebarView::is_visible);
+            let sb_hov = self.hovered_btn == Some(TitleBtn::SidebarToggle);
+            let sb_prs = self.pressed_btn == Some(TitleBtn::SidebarToggle);
+            if sb_open || sb_hov || sb_prs {
+                let (bg_c, bd_c) = if sb_prs {
+                    (ghost_press, press_border)
+                } else if sb_open {
+                    let t = if sb_hov {
+                        if self.palette.is_dark { 0.24 } else { 0.16 }
+                    } else if self.palette.is_dark {
+                        0.17
+                    } else {
+                        0.11
+                    };
+                    (
+                        self.palette.toolbar_bg.blend(self.palette.link, t),
+                        self.palette.toolbar_border.blend(self.palette.link, 0.45),
+                    )
+                } else {
+                    (ghost_hover, self.palette.toolbar_border)
+                };
+                let bg_br = rt.CreateSolidColorBrush(&bg_c.to_d2d(1.0), None)?;
+                let bd_br = rt.CreateSolidColorBrush(&bd_c.to_d2d(1.0), None)?;
+                let rr = D2D1_ROUNDED_RECT {
+                    rect: D2D_RECT_F {
+                        left: sb_rc.left as f32 + 0.5,
+                        top: sb_rc.top as f32 + 0.5,
+                        right: sb_rc.right as f32 - 0.5,
+                        bottom: sb_rc.bottom as f32 - 0.5,
+                    },
+                    radiusX: radius,
+                    radiusY: radius,
+                };
+                rt.FillRoundedRectangle(&rr, &bg_br);
+                rt.DrawRoundedRectangle(&rr, &bd_br, 1.0, None);
+            }
+            let sb_icon_col = if sb_open {
+                self.palette.link
+            } else if sb_hov || sb_prs {
+                self.palette.heading_text
+            } else {
+                self.palette.muted_text.blend(self.palette.text, 0.5)
+            };
+            self.draw_sidebar_toggle_icon_d2d(rt, &sb_rc, sb_open, sb_icon_col, stroke)?;
+
+            // 分隔竖线（位于目录开关与 3 枚胶囊操作按钮之间）
+            let vsep_x = (self.dip(74) as f32) + 0.5;
+            rt.DrawLine(
+                Vector2 { X: vsep_x, Y: 12.0 * s },
+                Vector2 { X: vsep_x, Y: tb_h_f - 12.0 * s },
+                &border_br,
+                1.0,
+                None,
             );
 
-            // 下部竖线（'i' 的竖干）
-            let _ = SelectObject(hdc, HGDIOBJ(pen.0));
-            let _ = MoveToEx(hdc, cx, cy - self.dip(1), None);
-            let _ = LineTo(hdc, cx, cy + self.dip(4));
+            // 3. 三枚圆角胶囊 + 细线微矢量图标操作按钮（阅读态：打开/修改/关闭；编辑态：打开/保存/关闭）
+            let fmt_btn = Self::create_chrome_text_format(dwrite, 12.5 * s, false, false, false);
+            let fmt_btn_bold = Self::create_chrome_text_format(dwrite, 12.5 * s, true, false, false);
+            let is_editing = self.mode == AppMode::Editing;
+            let primary_label = if is_editing { "保存" } else { "修改" };
+            let capsule_buttons = [
+                (TitleBtn::Open, "打开"),
+                (TitleBtn::ModePrimary, primary_label),
+                (TitleBtn::CloseApp, "关闭"),
+            ];
 
-            let _ = SelectObject(hdc, old_brush);
-            let _ = SelectObject(hdc, old_pen);
-            let _ = DeleteObject(HGDIOBJ(dot_brush.0));
-            let _ = DeleteObject(HGDIOBJ(pen.0));
+            for (btn_kind, label) in capsule_buttons {
+                let brc = self.titlebar_button_rect(btn_kind, cw);
+                let is_hov = self.hovered_btn == Some(btn_kind);
+                let is_prs = self.pressed_btn == Some(btn_kind);
+                let is_primary_save = btn_kind == TitleBtn::ModePrimary && is_editing;
+                let is_close_danger = btn_kind == TitleBtn::CloseApp && (is_hov || is_prs);
+
+                let (fill_c, bd_c, fg_c) = if is_primary_save {
+                    let fill_t = if is_prs {
+                        if self.palette.is_dark { 0.38 } else { 0.25 }
+                    } else if is_hov {
+                        if self.palette.is_dark { 0.30 } else { 0.19 }
+                    } else if self.dirty {
+                        if self.palette.is_dark { 0.25 } else { 0.15 }
+                    } else if self.palette.is_dark {
+                        0.17
+                    } else {
+                        0.10
+                    };
+                    let bd_t = if is_hov || is_prs {
+                        0.85
+                    } else if self.dirty {
+                        0.68
+                    } else {
+                        0.42
+                    };
+                    (
+                        self.palette.toolbar_bg.blend(self.palette.link, fill_t),
+                        self.palette.toolbar_border.blend(self.palette.link, bd_t),
+                        self.palette.link,
+                    )
+                } else if is_close_danger {
+                    let fill_t = if is_prs {
+                        if self.palette.is_dark { 0.30 } else { 0.17 }
+                    } else if self.palette.is_dark {
+                        0.21
+                    } else {
+                        0.11
+                    };
+                    (
+                        self.palette.toolbar_bg.blend(self.palette.error_text, fill_t),
+                        self.palette
+                            .toolbar_border
+                            .blend(self.palette.error_text, if is_prs { 0.85 } else { 0.55 }),
+                        self.palette.error_text,
+                    )
+                } else if is_prs {
+                    (press_fill, press_border, self.palette.heading_text)
+                } else if is_hov {
+                    let bd = if btn_kind == TitleBtn::ModePrimary {
+                        self.palette.toolbar_border.blend(self.palette.link, 0.35)
+                    } else {
+                        hover_border
+                    };
+                    (hover_fill, bd, self.palette.heading_text)
+                } else {
+                    (rest_fill, self.palette.toolbar_border, self.palette.text)
+                };
+
+                let fill_br = rt.CreateSolidColorBrush(&fill_c.to_d2d(1.0), None)?;
+                let bd_br = rt.CreateSolidColorBrush(&bd_c.to_d2d(1.0), None)?;
+                let fg_br = rt.CreateSolidColorBrush(&fg_c.to_d2d(1.0), None)?;
+
+                let rr = D2D1_ROUNDED_RECT {
+                    rect: D2D_RECT_F {
+                        left: brc.left as f32 + 0.5,
+                        top: brc.top as f32 + 0.5,
+                        right: brc.right as f32 - 0.5,
+                        bottom: brc.bottom as f32 - 0.5,
+                    },
+                    radiusX: radius,
+                    radiusY: radius,
+                };
+                rt.FillRoundedRectangle(&rr, &fill_br);
+                rt.DrawRoundedRectangle(&rr, &bd_br, 1.0, None);
+
+                let icon_cx = brc.left as f32 + 18.0 * s;
+                let icon_cy = (brc.top + brc.bottom) as f32 * 0.5;
+                let icon_col = if is_primary_save || is_close_danger || is_hov || is_prs {
+                    fg_c
+                } else {
+                    self.palette.muted_text.blend(self.palette.text, 0.45)
+                };
+                let icon_br = rt.CreateSolidColorBrush(&icon_col.to_d2d(1.0), None)?;
+                match btn_kind {
+                    TitleBtn::Open => {
+                        self.draw_open_icon_d2d(factory, rt, icon_cx, icon_cy, &icon_br, stroke)?;
+                    }
+                    TitleBtn::ModePrimary => {
+                        if is_editing {
+                            self.draw_save_icon_d2d(factory, rt, icon_cx, icon_cy, &icon_br, stroke)?;
+                        } else {
+                            self.draw_edit_icon_d2d(factory, rt, icon_cx, icon_cy, &icon_br, stroke)?;
+                        }
+                    }
+                    TitleBtn::CloseApp => {
+                        self.draw_exit_icon_d2d(rt, icon_cx, icon_cy, &icon_br, stroke);
+                    }
+                    _ => {}
+                }
+
+                let active_fmt = if is_primary_save {
+                    fmt_btn_bold.as_ref().or(fmt_btn.as_ref())
+                } else {
+                    fmt_btn.as_ref()
+                };
+                if let Some(fmt) = active_fmt {
+                    let wide: Vec<u16> = label.encode_utf16().collect();
+                    let tx = brc.left as f32 + 28.0 * s;
+                    let tw = (brc.right as f32 - tx - 4.0 * s).max(16.0);
+                    let th = (brc.bottom - brc.top) as f32;
+                    if let Ok(layout) = dwrite.CreateTextLayout(&wide, fmt, tw, th) {
+                        rt.DrawTextLayout(
+                            Vector2 {
+                                X: tx,
+                                Y: brc.top as f32 - 0.5 * s,
+                            },
+                            &layout,
+                            &fg_br,
+                            D2D1_DRAW_TEXT_OPTIONS_CLIP,
+                        );
+                    }
+                }
+            }
+
+            // 4. 中间区域柔和展示当前文档文件名（窗口过窄时自动收缩避让）
+            let about_rc = self.titlebar_button_rect(TitleBtn::About, cw);
+            let title_left = self.dip(302);
+            let right_guard = if about_rc.right > about_rc.left {
+                about_rc.left - self.dip(8)
+            } else {
+                cw - self.dip(46) * 3 - self.dip(12)
+            };
+            let title_right = right_guard.max(title_left);
+            if title_right - title_left >= self.dip(72) && self.current_doc.is_some() {
+                let doc_title = self.current_display_filename();
+                if let Some(fmt_title) =
+                    Self::create_chrome_text_format(dwrite, 12.5 * s, false, true, true)
+                {
+                    let wide: Vec<u16> = doc_title.encode_utf16().collect();
+                    if let Ok(layout) = dwrite.CreateTextLayout(
+                        &wide,
+                        &fmt_title,
+                        (title_right - title_left) as f32,
+                        tb_h_f,
+                    ) {
+                        rt.DrawTextLayout(
+                            Vector2 {
+                                X: title_left as f32,
+                                Y: 0.0,
+                            },
+                            &layout,
+                            &muted_br,
+                            D2D1_DRAW_TEXT_OPTIONS_CLIP,
+                        );
+                    }
+                }
+            }
+
+            // 5. 最小化左侧「关于 ⓘ」抗锯齿圆角胶囊图标按钮
+            if about_rc.right - about_rc.left >= self.dip(22) {
+                let is_hov = self.hovered_btn == Some(TitleBtn::About);
+                let is_prs = self.pressed_btn == Some(TitleBtn::About);
+                if is_hov || is_prs {
+                    let bg_br = rt.CreateSolidColorBrush(
+                        &(if is_prs { ghost_press } else { ghost_hover }).to_d2d(1.0),
+                        None,
+                    )?;
+                    let rr = D2D1_ROUNDED_RECT {
+                        rect: D2D_RECT_F {
+                            left: about_rc.left as f32 + 0.5,
+                            top: about_rc.top as f32 + 0.5,
+                            right: about_rc.right as f32 - 0.5,
+                            bottom: about_rc.bottom as f32 - 0.5,
+                        },
+                        radiusX: radius,
+                        radiusY: radius,
+                    };
+                    rt.FillRoundedRectangle(&rr, &bg_br);
+                    rt.DrawRoundedRectangle(&rr, &border_br, 1.0, None);
+                }
+                let about_br = if is_hov || is_prs {
+                    &heading_br
+                } else {
+                    &muted_br
+                };
+                self.draw_about_icon_d2d(rt, &about_rc, about_br, stroke);
+            }
+
+            // 6. 右上角三个 Windows 11 风格抗锯齿系统窗口控制按钮（最小化 / 最大化或还原 / 关闭）
+            let close_red_br =
+                rt.CreateSolidColorBrush(&RgbColor::new(0xE8, 0x11, 0x23).to_d2d(1.0), None)?;
+            let close_press_br =
+                rt.CreateSolidColorBrush(&RgbColor::new(0xC5, 0x0F, 0x1F).to_d2d(1.0), None)?;
+            let white_br = rt.CreateSolidColorBrush(&RgbColor::new(255, 255, 255).to_d2d(1.0), None)?;
+            let sys_hov_br = rt.CreateSolidColorBrush(&ghost_hover.to_d2d(1.0), None)?;
+            let sys_prs_br = rt.CreateSolidColorBrush(&ghost_press.to_d2d(1.0), None)?;
+            let is_maximized = IsZoomed(self.hwnd).as_bool();
+
+            for sys_btn in [TitleBtn::WinMin, TitleBtn::WinMax, TitleBtn::WinClose] {
+                let src = self.titlebar_button_rect(sys_btn, cw);
+                if src.right <= src.left {
+                    continue;
+                }
+                let is_hov = self.hovered_btn == Some(sys_btn);
+                let is_prs = self.pressed_btn == Some(sys_btn);
+                let is_close = sys_btn == TitleBtn::WinClose;
+
+                if is_hov || is_prs {
+                    let bg_br = if is_close {
+                        if is_prs { &close_press_br } else { &close_red_br }
+                    } else if is_prs {
+                        &sys_prs_br
+                    } else {
+                        &sys_hov_br
+                    };
+                    rt.FillRectangle(
+                        &D2D_RECT_F {
+                            left: src.left as f32,
+                            top: src.top as f32,
+                            right: src.right as f32,
+                            bottom: (src.bottom - 1).max(src.top) as f32,
+                        },
+                        bg_br,
+                    );
+                }
+
+                let icon_br = if is_close && (is_hov || is_prs) {
+                    &white_br
+                } else if is_hov || is_prs {
+                    &heading_br
+                } else {
+                    &text_br
+                };
+                let cx = (src.left + src.right) as f32 * 0.5;
+                let cy = (src.top + src.bottom) as f32 * 0.5;
+                let half = 4.8 * s;
+                let sw = (1.15 * s).max(1.0);
+
+                match sys_btn {
+                    TitleBtn::WinMin => {
+                        rt.DrawLine(
+                            Vector2 { X: cx - half, Y: cy },
+                            Vector2 { X: cx + half, Y: cy },
+                            icon_br,
+                            sw,
+                            stroke,
+                        );
+                    }
+                    TitleBtn::WinMax => {
+                        let r = 1.2 * s;
+                        if is_maximized {
+                            let off = 2.0 * s;
+                            let front = D2D1_ROUNDED_RECT {
+                                rect: D2D_RECT_F {
+                                    left: cx - half,
+                                    top: cy - half + off,
+                                    right: cx + half - off,
+                                    bottom: cy + half,
+                                },
+                                radiusX: r,
+                                radiusY: r,
+                            };
+                            rt.DrawRoundedRectangle(&front, icon_br, sw, stroke);
+                            rt.DrawLine(
+                                Vector2 {
+                                    X: cx - half + off,
+                                    Y: cy - half,
+                                },
+                                Vector2 {
+                                    X: cx + half,
+                                    Y: cy - half,
+                                },
+                                icon_br,
+                                sw,
+                                stroke,
+                            );
+                            rt.DrawLine(
+                                Vector2 {
+                                    X: cx + half,
+                                    Y: cy - half,
+                                },
+                                Vector2 {
+                                    X: cx + half,
+                                    Y: cy + half - off,
+                                },
+                                icon_br,
+                                sw,
+                                stroke,
+                            );
+                        } else {
+                            let box_rr = D2D1_ROUNDED_RECT {
+                                rect: D2D_RECT_F {
+                                    left: cx - half,
+                                    top: cy - half,
+                                    right: cx + half,
+                                    bottom: cy + half,
+                                },
+                                radiusX: r,
+                                radiusY: r,
+                            };
+                            rt.DrawRoundedRectangle(&box_rr, icon_br, sw, stroke);
+                        }
+                    }
+                    TitleBtn::WinClose => {
+                        let xh = 4.6 * s;
+                        rt.DrawLine(
+                            Vector2 { X: cx - xh, Y: cy - xh },
+                            Vector2 { X: cx + xh, Y: cy + xh },
+                            icon_br,
+                            sw,
+                            stroke,
+                        );
+                        rt.DrawLine(
+                            Vector2 { X: cx + xh, Y: cy - xh },
+                            Vector2 { X: cx - xh, Y: cy + xh },
+                            icon_br,
+                            sw,
+                            stroke,
+                        );
+                    }
+                    _ => {}
+                }
+            }
+
+            let _ = (&link_br, &error_br);
+            rt.EndDraw(None, None)
         }
     }
 
-    /// 绘制与用户参考图一致的「侧边栏折叠/展开」矢量图标（圆角矩形外框 + 左侧竖线 + `<`/`>` 尖括号）。
-    unsafe fn draw_sidebar_toggle_icon(&self, hdc: HDC, btn_rc: &RECT, is_open: bool) {
-        let stroke_w = ((1.5 * self.dpi_scale()).round() as i32).max(1);
-        let color = if is_open {
-            self.palette.heading_text
-        } else {
-            self.palette.text
-        };
+    /// Direct2D 抗锯齿绘制「侧边栏折叠/展开」微矢量图标（圆角外框 + 左侧分栏线 + 展开淡底 + `<`/`>` 尖括号）。
+    unsafe fn draw_sidebar_toggle_icon_d2d(
+        &self,
+        rt: &ID2D1RenderTarget,
+        btn_rc: &RECT,
+        is_open: bool,
+        color: RgbColor,
+        stroke: Option<&ID2D1StrokeStyle>,
+    ) -> windows::core::Result<()> {
+        let s = self.dpi_scale();
+        let sw = (1.35 * s).max(1.1);
+        let cx = (btn_rc.left + btn_rc.right) as f32 * 0.5;
+        let cy = (btn_rc.top + btn_rc.bottom) as f32 * 0.5;
+        let hw = 7.6 * s;
+        let hh = 6.2 * s;
+        let left = cx - hw;
+        let top = cy - hh;
+        let right = cx + hw;
+        let bottom = cy + hh;
+        let split_x = left + 5.2 * s;
+
         unsafe {
-            let pen = CreatePen(PS_SOLID, stroke_w, color.to_colorref());
-            let old_pen = SelectObject(hdc, HGDIOBJ(pen.0));
-            let old_brush = SelectObject(hdc, GetStockObject(HOLLOW_BRUSH));
-
-            let cx = (btn_rc.left + btn_rc.right) / 2;
-            let cy = (btn_rc.top + btn_rc.bottom) / 2;
-            let hw = self.dip(8); // 总宽 16 DIP
-            let hh = self.dip(7); // 总高 14 DIP
-            let r = self.dip(4);
-
-            let left = cx - hw;
-            let top = cy - hh;
-            let right = cx + hw;
-            let bottom = cy + hh;
-
-            // 1. 圆角外框
-            let _ = RoundRect(hdc, left, top, right, bottom, r, r);
-
-            // 2. 左侧边栏竖向分割线
-            let split_x = left + self.dip(5);
-            let _ = MoveToEx(hdc, split_x, top + 1, None);
-            let _ = LineTo(hdc, split_x, bottom - 1);
-
-            // 3. 右侧面板中央尖括号（展开时 `<` 提示收起，折叠时 `>` 提示展开）
-            let arrow_cx = (split_x + right) / 2;
-            let aw = self.dip(2).max(2);
-            let ah = self.dip(3).max(2);
+            let br = rt.CreateSolidColorBrush(&color.to_d2d(1.0), None)?;
             if is_open {
-                let _ = MoveToEx(hdc, arrow_cx + aw / 2, cy - ah, None);
-                let _ = LineTo(hdc, arrow_cx - aw, cy);
-                let _ = LineTo(hdc, arrow_cx + aw / 2 + 1, cy + ah + 1);
-            } else {
-                let _ = MoveToEx(hdc, arrow_cx - aw / 2, cy - ah, None);
-                let _ = LineTo(hdc, arrow_cx + aw, cy);
-                let _ = LineTo(hdc, arrow_cx - aw / 2 - 1, cy + ah + 1);
+                let pane_fill = rt.CreateSolidColorBrush(&color.to_d2d(0.20), None)?;
+                let pane_rr = D2D1_ROUNDED_RECT {
+                    rect: D2D_RECT_F {
+                        left: left + 0.6 * s,
+                        top: top + 0.6 * s,
+                        right: split_x,
+                        bottom: bottom - 0.6 * s,
+                    },
+                    radiusX: 1.6 * s,
+                    radiusY: 1.6 * s,
+                };
+                rt.FillRoundedRectangle(&pane_rr, &pane_fill);
             }
 
-            let _ = SelectObject(hdc, old_brush);
-            let _ = SelectObject(hdc, old_pen);
-            let _ = DeleteObject(HGDIOBJ(pen.0));
+            let outer = D2D1_ROUNDED_RECT {
+                rect: D2D_RECT_F {
+                    left,
+                    top,
+                    right,
+                    bottom,
+                },
+                radiusX: 2.6 * s,
+                radiusY: 2.6 * s,
+            };
+            rt.DrawRoundedRectangle(&outer, &br, sw, stroke);
+            rt.DrawLine(
+                Vector2 { X: split_x, Y: top + 0.4 * s },
+                Vector2 {
+                    X: split_x,
+                    Y: bottom - 0.4 * s,
+                },
+                &br,
+                sw,
+                stroke,
+            );
+
+            let arrow_cx = (split_x + right) * 0.5;
+            let aw = 1.9 * s;
+            let ah = 2.4 * s;
+            if is_open {
+                rt.DrawLine(
+                    Vector2 {
+                        X: arrow_cx + aw * 0.55,
+                        Y: cy - ah,
+                    },
+                    Vector2 {
+                        X: arrow_cx - aw * 0.85,
+                        Y: cy,
+                    },
+                    &br,
+                    sw,
+                    stroke,
+                );
+                rt.DrawLine(
+                    Vector2 {
+                        X: arrow_cx - aw * 0.85,
+                        Y: cy,
+                    },
+                    Vector2 {
+                        X: arrow_cx + aw * 0.55,
+                        Y: cy + ah,
+                    },
+                    &br,
+                    sw,
+                    stroke,
+                );
+            } else {
+                rt.DrawLine(
+                    Vector2 {
+                        X: arrow_cx - aw * 0.55,
+                        Y: cy - ah,
+                    },
+                    Vector2 {
+                        X: arrow_cx + aw * 0.85,
+                        Y: cy,
+                    },
+                    &br,
+                    sw,
+                    stroke,
+                );
+                rt.DrawLine(
+                    Vector2 {
+                        X: arrow_cx + aw * 0.85,
+                        Y: cy,
+                    },
+                    Vector2 {
+                        X: arrow_cx - aw * 0.55,
+                        Y: cy + ah,
+                    },
+                    &br,
+                    sw,
+                    stroke,
+                );
+            }
+        }
+        Ok(())
+    }
+
+    /// Direct2D 抗锯齿绘制「打开」极简文件夹微矢量图标。
+    unsafe fn draw_open_icon_d2d(
+        &self,
+        factory: &ID2D1Factory,
+        rt: &ID2D1RenderTarget,
+        cx: f32,
+        cy: f32,
+        br: &windows::Win32::Graphics::Direct2D::ID2D1SolidColorBrush,
+        stroke: Option<&ID2D1StrokeStyle>,
+    ) -> windows::core::Result<()> {
+        let s = self.dpi_scale();
+        let sw = (1.3 * s).max(1.05);
+        let l = cx - 5.6 * s;
+        let r = cx + 5.6 * s;
+        let t = cy - 4.4 * s;
+        let b = cy + 4.4 * s;
+        let tab_b = t + 2.0 * s;
+
+        unsafe {
+            let geom = factory.CreatePathGeometry()?;
+            let sink = geom.Open()?;
+            sink.BeginFigure(Vector2 { X: l, Y: t }, D2D1_FIGURE_BEGIN_HOLLOW);
+            sink.AddLine(Vector2 { X: cx - 1.3 * s, Y: t });
+            sink.AddLine(Vector2 { X: cx + 0.3 * s, Y: tab_b });
+            sink.AddLine(Vector2 { X: r, Y: tab_b });
+            sink.AddLine(Vector2 { X: r, Y: b });
+            sink.AddLine(Vector2 { X: l, Y: b });
+            sink.EndFigure(D2D1_FIGURE_END_CLOSED);
+            sink.Close()?;
+            rt.DrawGeometry(&geom, br, sw, stroke);
+        }
+        Ok(())
+    }
+
+    /// Direct2D 抗锯齿绘制「修改」极简铅笔微矢量图标。
+    unsafe fn draw_edit_icon_d2d(
+        &self,
+        factory: &ID2D1Factory,
+        rt: &ID2D1RenderTarget,
+        cx: f32,
+        cy: f32,
+        br: &windows::Win32::Graphics::Direct2D::ID2D1SolidColorBrush,
+        stroke: Option<&ID2D1StrokeStyle>,
+    ) -> windows::core::Result<()> {
+        let s = self.dpi_scale();
+        let sw = (1.3 * s).max(1.05);
+        unsafe {
+            let geom = factory.CreatePathGeometry()?;
+            let sink = geom.Open()?;
+            // 极简斜向笔身（左下笔尖 → 右上笔尾）
+            sink.BeginFigure(
+                Vector2 {
+                    X: cx - 4.8 * s,
+                    Y: cy + 4.6 * s,
+                },
+                D2D1_FIGURE_BEGIN_HOLLOW,
+            );
+            sink.AddLine(Vector2 {
+                X: cx - 3.9 * s,
+                Y: cy + 1.5 * s,
+            });
+            sink.AddLine(Vector2 {
+                X: cx + 2.2 * s,
+                Y: cy - 4.6 * s,
+            });
+            sink.AddLine(Vector2 {
+                X: cx + 4.6 * s,
+                Y: cy - 2.2 * s,
+            });
+            sink.AddLine(Vector2 {
+                X: cx - 1.5 * s,
+                Y: cy + 3.9 * s,
+            });
+            sink.EndFigure(D2D1_FIGURE_END_CLOSED);
+            sink.Close()?;
+            rt.DrawGeometry(&geom, br, sw, stroke);
+
+            // 笔尖右侧微底线增强辨识度
+            rt.DrawLine(
+                Vector2 {
+                    X: cx + 0.8 * s,
+                    Y: cy + 4.8 * s,
+                },
+                Vector2 {
+                    X: cx + 5.0 * s,
+                    Y: cy + 4.8 * s,
+                },
+                br,
+                sw,
+                stroke,
+            );
+        }
+        Ok(())
+    }
+
+    /// Direct2D 抗锯齿绘制「保存」极简磁盘微矢量图标。
+    unsafe fn draw_save_icon_d2d(
+        &self,
+        factory: &ID2D1Factory,
+        rt: &ID2D1RenderTarget,
+        cx: f32,
+        cy: f32,
+        br: &windows::Win32::Graphics::Direct2D::ID2D1SolidColorBrush,
+        stroke: Option<&ID2D1StrokeStyle>,
+    ) -> windows::core::Result<()> {
+        let s = self.dpi_scale();
+        let sw = (1.3 * s).max(1.05);
+        let l = cx - 4.8 * s;
+        let r = cx + 4.8 * s;
+        let t = cy - 4.8 * s;
+        let b = cy + 4.8 * s;
+        let cut = 2.4 * s;
+        unsafe {
+            let geom = factory.CreatePathGeometry()?;
+            let sink = geom.Open()?;
+            sink.BeginFigure(Vector2 { X: l, Y: t }, D2D1_FIGURE_BEGIN_HOLLOW);
+            sink.AddLine(Vector2 { X: r - cut, Y: t });
+            sink.AddLine(Vector2 { X: r, Y: t + cut });
+            sink.AddLine(Vector2 { X: r, Y: b });
+            sink.AddLine(Vector2 { X: l, Y: b });
+            sink.EndFigure(D2D1_FIGURE_END_CLOSED);
+            sink.Close()?;
+            rt.DrawGeometry(&geom, br, sw, stroke);
+
+            // 顶部卡槽
+            let top_slot = factory.CreatePathGeometry()?;
+            let s2 = top_slot.Open()?;
+            s2.BeginFigure(Vector2 { X: cx - 2.3 * s, Y: t }, D2D1_FIGURE_BEGIN_HOLLOW);
+            s2.AddLine(Vector2 {
+                X: cx - 2.3 * s,
+                Y: t + 3.0 * s,
+            });
+            s2.AddLine(Vector2 {
+                X: cx + 1.8 * s,
+                Y: t + 3.0 * s,
+            });
+            s2.AddLine(Vector2 { X: cx + 1.8 * s, Y: t });
+            s2.EndFigure(D2D1_FIGURE_END_OPEN);
+            s2.Close()?;
+            rt.DrawGeometry(&top_slot, br, sw, stroke);
+
+            // 底部标签条
+            let bot_slot = factory.CreatePathGeometry()?;
+            let s3 = bot_slot.Open()?;
+            s3.BeginFigure(Vector2 { X: cx - 2.6 * s, Y: b }, D2D1_FIGURE_BEGIN_HOLLOW);
+            s3.AddLine(Vector2 {
+                X: cx - 2.6 * s,
+                Y: cy + 1.1 * s,
+            });
+            s3.AddLine(Vector2 {
+                X: cx + 2.6 * s,
+                Y: cy + 1.1 * s,
+            });
+            s3.AddLine(Vector2 { X: cx + 2.6 * s, Y: b });
+            s3.EndFigure(D2D1_FIGURE_END_OPEN);
+            s3.Close()?;
+            rt.DrawGeometry(&bot_slot, br, sw, stroke);
+        }
+        Ok(())
+    }
+
+    /// Direct2D 抗锯齿绘制「关闭」极简退出门框 + 右箭头微矢量图标。
+    unsafe fn draw_exit_icon_d2d(
+        &self,
+        rt: &ID2D1RenderTarget,
+        cx: f32,
+        cy: f32,
+        br: &windows::Win32::Graphics::Direct2D::ID2D1SolidColorBrush,
+        stroke: Option<&ID2D1StrokeStyle>,
+    ) {
+        let s = self.dpi_scale();
+        let sw = (1.3 * s).max(1.05);
+        let l = cx - 4.8 * s;
+        let mid = cx - 0.6 * s;
+        let t = cy - 4.6 * s;
+        let b = cy + 4.6 * s;
+        unsafe {
+            // 左侧 C 形退出框
+            rt.DrawLine(Vector2 { X: mid, Y: t }, Vector2 { X: l, Y: t }, br, sw, stroke);
+            rt.DrawLine(Vector2 { X: l, Y: t }, Vector2 { X: l, Y: b }, br, sw, stroke);
+            rt.DrawLine(Vector2 { X: l, Y: b }, Vector2 { X: mid, Y: b }, br, sw, stroke);
+
+            // 右侧水平箭头
+            let tip_x = cx + 5.0 * s;
+            rt.DrawLine(
+                Vector2 { X: cx - 1.2 * s, Y: cy },
+                Vector2 { X: tip_x, Y: cy },
+                br,
+                sw,
+                stroke,
+            );
+            rt.DrawLine(
+                Vector2 {
+                    X: tip_x - 2.5 * s,
+                    Y: cy - 2.4 * s,
+                },
+                Vector2 { X: tip_x, Y: cy },
+                br,
+                sw,
+                stroke,
+            );
+            rt.DrawLine(
+                Vector2 {
+                    X: tip_x - 2.5 * s,
+                    Y: cy + 2.4 * s,
+                },
+                Vector2 { X: tip_x, Y: cy },
+                br,
+                sw,
+                stroke,
+            );
+        }
+    }
+
+    /// Direct2D 抗锯齿绘制最小化左侧的「关于 ⓘ」圆圈信息矢量图标。
+    unsafe fn draw_about_icon_d2d(
+        &self,
+        rt: &ID2D1RenderTarget,
+        btn_rc: &RECT,
+        br: &windows::Win32::Graphics::Direct2D::ID2D1SolidColorBrush,
+        stroke: Option<&ID2D1StrokeStyle>,
+    ) {
+        let s = self.dpi_scale();
+        let sw = (1.3 * s).max(1.05);
+        let cx = (btn_rc.left + btn_rc.right) as f32 * 0.5;
+        let cy = (btn_rc.top + btn_rc.bottom) as f32 * 0.5;
+        let r = 6.5 * s;
+        unsafe {
+            let circle = D2D1_ELLIPSE {
+                point: Vector2 { X: cx, Y: cy },
+                radiusX: r,
+                radiusY: r,
+            };
+            rt.DrawEllipse(&circle, br, sw, stroke);
+
+            let dot = D2D1_ELLIPSE {
+                point: Vector2 {
+                    X: cx,
+                    Y: cy - 2.8 * s,
+                },
+                radiusX: 0.95 * s,
+                radiusY: 0.95 * s,
+            };
+            rt.FillEllipse(&dot, br);
+
+            rt.DrawLine(
+                Vector2 {
+                    X: cx,
+                    Y: cy - 0.5 * s,
+                },
+                Vector2 {
+                    X: cx,
+                    Y: cy + 3.4 * s,
+                },
+                br,
+                sw,
+                stroke,
+            );
         }
     }
 
@@ -1876,10 +2507,14 @@ pub fn run_app_window(
         hovered_btn: None,
         pressed_btn: None,
         tracking_mouse_leave: false,
+        d2d_factory: None,
+        dwrite_factory: None,
+        round_stroke: None,
+        chrome_dc_rt: None,
+        chrome_back_buffer: None,
         txt_find: HWND::default(),
         lbl_find_status: HWND::default(),
         ui_font: HFONT::default(),
-        ui_font_bold: HFONT::default(),
         cached_font_dpi: 0,
         icon_big: create_app_icon(32),
         icon_small: create_app_icon(16),
@@ -2346,6 +2981,35 @@ unsafe extern "system" fn main_wnd_proc(
             }
             LRESULT(0)
         }
+        WM_APP_SIDEBAR_HISTORY_DELETE => {
+            let idx = wparam.0;
+            if state.file_history.remove_at(idx) {
+                let _ = state.file_history.save(&state.history_path);
+                let cur_path = state.current_doc.as_ref().map(|d| d.path.as_path());
+                if let Some(sb) = &mut state.sidebar {
+                    sb.set_history(state.file_history.entries.clone(), cur_path);
+                }
+            }
+            LRESULT(0)
+        }
+        WM_APP_SIDEBAR_HISTORY_CLEAR => {
+            if !state.file_history.entries.is_empty() {
+                let ans = show_message_box(
+                    hwnd,
+                    "清空历史记录",
+                    "确定清空全部文件历史记录吗？\n（仅清除打开记录，不会删除本地原文件）",
+                    MB_OKCANCEL | MB_ICONQUESTION,
+                );
+                if ans == IDOK && state.file_history.clear() {
+                    let _ = state.file_history.save(&state.history_path);
+                    let cur_path = state.current_doc.as_ref().map(|d| d.path.as_path());
+                    if let Some(sb) = &mut state.sidebar {
+                        sb.set_history(Vec::new(), cur_path);
+                    }
+                }
+            }
+            LRESULT(0)
+        }
         WM_APP_READER_SCROLLED => {
             state.sync_sidebar_active_heading();
             LRESULT(0)
@@ -2513,10 +3177,8 @@ unsafe extern "system" fn main_wnd_proc(
                         let _ = DeleteObject(HGDIOBJ(b.0));
                     }
                 }
-                for f in [boxed.ui_font, boxed.ui_font_bold] {
-                    if !f.is_invalid() && !f.0.is_null() {
-                        let _ = DeleteObject(HGDIOBJ(f.0));
-                    }
+                if !boxed.ui_font.is_invalid() && !boxed.ui_font.0.is_null() {
+                    let _ = DeleteObject(HGDIOBJ(boxed.ui_font.0));
                 }
                 for ic in [boxed.icon_big, boxed.icon_small, boxed.icon_logo] {
                     if !ic.is_invalid() && !ic.0.is_null() {

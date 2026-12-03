@@ -65,6 +65,14 @@ pub const WM_APP_SIDEBAR_HISTORY_OPEN: u32 =
 pub const WM_APP_READER_SCROLLED: u32 =
     windows::Win32::UI::WindowsAndMessaging::WM_APP + 12;
 
+/// 侧边栏点击历史条目删除按钮通知消息（`WPARAM = history_index`）。
+pub const WM_APP_SIDEBAR_HISTORY_DELETE: u32 =
+    windows::Win32::UI::WindowsAndMessaging::WM_APP + 13;
+
+/// 侧边栏点击历史面板底部「清空历史记录」按钮通知消息。
+pub const WM_APP_SIDEBAR_HISTORY_CLEAR: u32 =
+    windows::Win32::UI::WindowsAndMessaging::WM_APP + 14;
+
 /// 阅读器核心交互模式（阅读模式 ↔ 修改模式二态机）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum AppMode {
