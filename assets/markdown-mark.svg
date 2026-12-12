@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256" fill="none">
+  <!-- Based on The Markdown Mark by Dustin Curtis (CC0 Public Domain, 208x128 geometry) -->
+  <!-- White interior fill (#FFFFFF) ensures high legibility on both light and dark Windows Explorer backgrounds -->
+  <g transform="translate(8, 54.153846) scale(1.153846)">
+    <rect x="5" y="5" width="198" height="118" rx="10" ry="10" fill="#FFFFFF"/>
+    <path fill="#000000" fill-rule="evenodd" clip-rule="evenodd"
+          d="M15 10c-2.7614 0-5 2.2386-5 5v98c0 2.761 2.2386 5 5 5h178c2.761 0 5-2.239 5-5v-98c0-2.7614-2.239-5-5-5zm-15 5C0 6.71573 6.71573 0 15 0h178c8.284 0 15 6.71573 15 15v98c0 8.284-6.716 15-15 15H15c-8.28427 0-15-6.716-15-15z"/>
+    <path fill="#000000"
+          d="M30 98V30h20l20 25 20-25h20v68H90V59L70 84 50 59v39zm125 0-30-33h20V30h20v35h20z"/>
+  </g>
+</svg>

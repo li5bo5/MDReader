@@ -54,24 +54,22 @@ pub const IDC_READER: u16 = 1007;
 pub const IDC_SIDEBAR: u16 = 1008;
 
 /// 侧边栏点击大纲跳转通知消息（`WPARAM = block_index`, `LPARAM = start_line`）。
-pub const WM_APP_SIDEBAR_OUTLINE_JUMP: u32 =
-    windows::Win32::UI::WindowsAndMessaging::WM_APP + 10;
+pub const WM_APP_SIDEBAR_OUTLINE_JUMP: u32 = windows::Win32::UI::WindowsAndMessaging::WM_APP + 10;
 
 /// 侧边栏点击历史记录打开文件通知消息（`WPARAM = history_index`）。
-pub const WM_APP_SIDEBAR_HISTORY_OPEN: u32 =
-    windows::Win32::UI::WindowsAndMessaging::WM_APP + 11;
+pub const WM_APP_SIDEBAR_HISTORY_OPEN: u32 = windows::Win32::UI::WindowsAndMessaging::WM_APP + 11;
 
 /// 阅读画布滚动位置变化通知消息（供主窗口同步更新大纲当前激活章节）。
-pub const WM_APP_READER_SCROLLED: u32 =
-    windows::Win32::UI::WindowsAndMessaging::WM_APP + 12;
+pub const WM_APP_READER_SCROLLED: u32 = windows::Win32::UI::WindowsAndMessaging::WM_APP + 12;
 
 /// 侧边栏点击历史条目删除按钮通知消息（`WPARAM = history_index`）。
-pub const WM_APP_SIDEBAR_HISTORY_DELETE: u32 =
-    windows::Win32::UI::WindowsAndMessaging::WM_APP + 13;
+pub const WM_APP_SIDEBAR_HISTORY_DELETE: u32 = windows::Win32::UI::WindowsAndMessaging::WM_APP + 13;
 
 /// 侧边栏点击历史面板底部「清空历史记录」按钮通知消息。
-pub const WM_APP_SIDEBAR_HISTORY_CLEAR: u32 =
-    windows::Win32::UI::WindowsAndMessaging::WM_APP + 14;
+pub const WM_APP_SIDEBAR_HISTORY_CLEAR: u32 = windows::Win32::UI::WindowsAndMessaging::WM_APP + 14;
+
+/// 阅读画布点击任务列表复选框通知消息（`WPARAM = block_index`, `LPARAM = marker_byte_offset`）。
+pub const WM_APP_READER_TASK_TOGGLE: u32 = windows::Win32::UI::WindowsAndMessaging::WM_APP + 15;
 
 /// 阅读器核心交互模式（阅读模式 ↔ 修改模式二态机）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]

@@ -43,9 +43,9 @@ use windows::Win32::Graphics::DirectWrite::{
 };
 use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM;
 use windows::Win32::Graphics::Gdi::{
-    BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BeginPaint, BitBlt, CreateCompatibleDC,
-    CreateDIBSection, DIB_RGB_COLORS, DeleteDC, DeleteObject, EndPaint, HBITMAP, HDC, HGDIOBJ,
-    InvalidateRect, PAINTSTRUCT, SRCCOPY, SelectObject,
+    BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BeginPaint, BitBlt, CreateCompatibleDC, CreateDIBSection,
+    DIB_RGB_COLORS, DeleteDC, DeleteObject, EndPaint, HBITMAP, HDC, HGDIOBJ, InvalidateRect,
+    PAINTSTRUCT, SRCCOPY, SelectObject,
 };
 use windows::Win32::Graphics::Imaging::{
     CLSID_WICImagingFactory, GUID_WICPixelFormat32bppPBGRA, IWICImagingFactory,
@@ -65,11 +65,13 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CREATESTRUCTW, CS_DBLCLKS, CS_HREDRAW, CS_VREDRAW, CreateWindowExW, DefWindowProcW,
-    GWLP_USERDATA, GetClientRect, GetParent, GetWindowLongPtrW, HMENU, IDC_ARROW, IDC_HAND,
-    IDC_IBEAM, LoadCursorW, PostMessageW, RegisterClassW, SW_SHOWNORMAL, SetCursor,
-    SetWindowLongPtrW, WM_CAPTURECHANGED, WM_CREATE, WM_ERASEBKGND, WM_GETOBJECT, WM_LBUTTONDOWN,
-    WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCDESTROY, WM_PAINT, WM_PRINT, WM_PRINTCLIENT,
-    WM_SETCURSOR, WM_SIZE, WNDCLASSW, WS_CHILD, WS_CLIPCHILDREN, WS_CLIPSIBLINGS, WS_VISIBLE,
+    AppendMenuW, CreatePopupMenu, DestroyMenu, GWLP_USERDATA, GetClientRect,
+    GetParent, GetWindowLongPtrW, HMENU, IDC_ARROW, IDC_HAND, IDC_IBEAM, LoadCursorW, MF_STRING,
+    PostMessageW, RegisterClassW, SW_SHOWNORMAL, SetCursor, SetWindowLongPtrW, TPM_RETURNCMD,
+    TPM_RIGHTBUTTON, TrackPopupMenu, WM_CAPTURECHANGED, WM_CONTEXTMENU, WM_CREATE,
+    WM_ERASEBKGND, WM_GETOBJECT, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE,
+    WM_MOUSEWHEEL, WM_NCDESTROY, WM_PAINT, WM_PRINT, WM_PRINTCLIENT, WM_SETCURSOR, WM_SIZE,
+    WNDCLASSW, WS_CHILD, WS_CLIPCHILDREN, WS_CLIPSIBLINGS, WS_VISIBLE,
 };
 use windows::core::{Interface, PCWSTR, w};
 use windows_numerics::{Matrix3x2, Vector2};
@@ -117,8 +119,7 @@ impl ScrollbarGeometry {
         let thumb_h = (client_h * ratio).max(28.0).min(max_thumb_h);
         let track_span = (client_h - thumb_h - SCROLLBAR_MARGIN_Y * 2.0).max(1.0);
         let max_scroll = (content_total_h - client_h).max(1.0);
-        let thumb_top =
-            (scroll_y / max_scroll).clamp(0.0, 1.0) * track_span + SCROLLBAR_MARGIN_Y;
+        let thumb_top = (scroll_y / max_scroll).clamp(0.0, 1.0) * track_span + SCROLLBAR_MARGIN_Y;
         Some(Self {
             hit_left: (client_w - SCROLLBAR_HIT_WIDTH).max(0.0),
             thumb_top,
@@ -138,6 +139,7 @@ impl ScrollbarGeometry {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 struct DocPos {
     block: usize,
+    cell_idx: Option<(usize, usize)>,
     utf16_offset: u32,
 }
 
@@ -385,6 +387,7 @@ pub struct ReaderViewState {
     sel_anchor: Option<DocPos>,
     sel_focus: Option<DocPos>,
     hovered_link: Option<String>,
+    hovered_task_block: Option<usize>,
     scrollbar_hovered: bool,
     scrollbar_dragging: bool,
     scrollbar_drag_offset: f32,
@@ -449,6 +452,7 @@ impl ReaderView {
             sel_anchor: None,
             sel_focus: None,
             hovered_link: None,
+            hovered_task_block: None,
             scrollbar_hovered: false,
             scrollbar_dragging: false,
             scrollbar_drag_offset: 0.0,
@@ -512,6 +516,7 @@ impl ReaderView {
         s.sel_anchor = None;
         s.sel_focus = None;
         s.hovered_link = None;
+        s.hovered_task_block = None;
         s.layout_cache.clear();
         s.table_metrics.clear();
         s.image_cache.clear();
@@ -540,6 +545,7 @@ impl ReaderView {
         s.error_banner = Some(msg);
         s.sel_anchor = None;
         s.sel_focus = None;
+        s.hovered_task_block = None;
         s.find_matches.clear();
         s.active_match = None;
         s.scroll_y = 0.0;
@@ -547,6 +553,18 @@ impl ReaderView {
         s.table_metrics.clear();
         s.layout_dirty = true;
         s.invalidate();
+    }
+
+    /// 就地更新指定任务列表块的勾选状态并局部重绘（零重排、零滚动抖动）。
+    pub fn set_task_checked(&mut self, block_index: usize, checked: bool) {
+        let s = self.state_mut();
+        if let Some(block) = s.doc.blocks.get_mut(block_index)
+            && let BlockKind::ListItem { task, .. } = &mut block.kind
+            && task.is_some()
+        {
+            *task = Some(checked);
+            s.invalidate();
+        }
     }
 
     /// 更新配置与主题调色板并触发重排重绘。
@@ -577,7 +595,8 @@ impl ReaderView {
     /// 滚轮事件转发（支持主窗口转发 `WM_MOUSEWHEEL`）。
     pub fn handle_wheel_delta(&mut self, wheel_delta: i16) {
         let lines = -(f32::from(wheel_delta) / 120.0);
-        let step = (self.state().config.font_size * self.state().config.line_height * 3.0).max(56.0);
+        let step =
+            (self.state().config.font_size * self.state().config.line_height * 3.0).max(56.0);
         self.scroll_by(lines * step);
     }
 
@@ -715,7 +734,8 @@ impl ReaderView {
             .map(|nb| nb.start_line)
             .unwrap_or_else(|| b.end_line.saturating_add(1));
         let span_lines = next_start.saturating_sub(b.start_line).max(1);
-        let frac = ((line.saturating_sub(b.start_line) as f32) / (span_lines as f32)).clamp(0.0, 1.0);
+        let frac =
+            ((line.saturating_sub(b.start_line) as f32) / (span_lines as f32)).clamp(0.0, 1.0);
 
         s.scroll_y = (m.y_top + m.height * frac - 16.0).max(0.0);
         s.clamp_scroll();
@@ -811,7 +831,10 @@ impl ReaderViewState {
         line_height_mult: f32,
         align: windows::Win32::Graphics::DirectWrite::DWRITE_TEXT_ALIGNMENT,
     ) -> windows::core::Result<IDWriteTextFormat> {
-        let family_w: Vec<u16> = font_family.encode_utf16().chain(std::iter::once(0)).collect();
+        let family_w: Vec<u16> = font_family
+            .encode_utf16()
+            .chain(std::iter::once(0))
+            .collect();
         let locale_w = w!("zh-CN");
         let style = if italic {
             DWRITE_FONT_STYLE_ITALIC
@@ -989,9 +1012,7 @@ impl ReaderViewState {
                     6.0,
                 )
             }
-            BlockKind::Table { .. }
-            | BlockKind::ThematicBreak
-            | BlockKind::Image { .. } => (
+            BlockKind::Table { .. } | BlockKind::ThematicBreak | BlockKind::Image { .. } => (
                 self.body_font_name(),
                 base,
                 DWRITE_FONT_WEIGHT_NORMAL,
@@ -1082,7 +1103,9 @@ impl ReaderViewState {
                                     depth: 0,
                                     ..
                                 },
-                            ) if prev_ord != cur_ord || prev_task.is_some() != cur_task.is_some() => {
+                            ) if prev_ord != cur_ord
+                                || prev_task.is_some() != cur_task.is_some() =>
+                            {
                                 10.0
                             }
                             _ => 0.0,
@@ -1628,13 +1651,7 @@ impl ReaderViewState {
                 crate::ui::APP_VERSION,
                 crate::ui::APP_REPO_URL
             );
-            self.render_banner_card(
-                rt,
-                brushes,
-                "MDReader 纯粹阅读模式",
-                &welcome_body,
-                false,
-            )?;
+            self.render_banner_card(rt, brushes, "MDReader 纯粹阅读模式", &welcome_body, false)?;
             return Ok(());
         }
 
@@ -1687,6 +1704,8 @@ impl ReaderViewState {
                             &alignments,
                             &rows,
                             active_match_idx,
+                            sel_start,
+                            sel_end,
                         );
                     }
                 }
@@ -1884,8 +1903,12 @@ impl ReaderViewState {
                 {
                     let lw: Vec<u16> = lang.encode_utf16().collect();
                     if let Ok(llayout) = unsafe {
-                        self.dwrite_factory
-                            .CreateTextLayout(&lw, &lfmt, (content_w - 28.0).max(60.0), 20.0)
+                        self.dwrite_factory.CreateTextLayout(
+                            &lw,
+                            &lfmt,
+                            (content_w - 28.0).max(60.0),
+                            20.0,
+                        )
                     } {
                         unsafe {
                             rt.DrawTextLayout(
@@ -1960,10 +1983,12 @@ impl ReaderViewState {
                 index,
                 depth,
                 task,
+                ..
             } => {
                 let base_x = left + f32::from(*depth) * 22.0;
                 let mid_y = text_top + self.config.font_size * self.config.line_height * 0.48;
                 if let Some(checked) = task {
+                    let is_hov = self.hovered_task_block == Some(idx);
                     let bx = base_x + 4.0;
                     let by = mid_y - 7.0;
                     let rr = D2D1_ROUNDED_RECT {
@@ -1979,6 +2004,9 @@ impl ReaderViewState {
                     unsafe {
                         if *checked {
                             rt.FillRoundedRectangle(&rr, &brushes.link);
+                            if is_hov {
+                                rt.DrawRoundedRectangle(&rr, &brushes.heading, 1.0, None);
+                            }
                             rt.DrawLine(
                                 Vector2 {
                                     X: bx + 3.2,
@@ -2005,6 +2033,9 @@ impl ReaderViewState {
                                 1.7,
                                 None,
                             );
+                        } else if is_hov {
+                            rt.FillRoundedRectangle(&rr, &brushes.code_bg);
+                            rt.DrawRoundedRectangle(&rr, &brushes.link, 1.6, None);
                         } else {
                             rt.DrawRoundedRectangle(&rr, &brushes.border, 1.4, None);
                         }
@@ -2060,7 +2091,6 @@ impl ReaderViewState {
         let is_heading = matches!(kind, BlockKind::Heading { .. });
         let is_h6 = matches!(kind, BlockKind::Heading { level: 6 });
         let is_quote = matches!(kind, BlockKind::BlockQuote);
-        let is_completed_task = matches!(kind, BlockKind::ListItem { task: Some(true), .. });
 
         // 先克隆本块查找匹配列表，避免借用冲突
         let block_matches: Vec<(u32, u32, bool)> = self
@@ -2105,7 +2135,18 @@ impl ReaderViewState {
             } else {
                 &brushes.find_match
             };
-            draw_text_range_rects(rt, &layout, metric.text_x, text_top, start, len, br, None, 0.5, 2.0);
+            draw_text_range_rects(
+                rt,
+                &layout,
+                metric.text_x,
+                text_top,
+                start,
+                len,
+                br,
+                None,
+                0.5,
+                2.0,
+            );
         }
 
         // 3) 跨块划词选区高亮
@@ -2165,7 +2206,7 @@ impl ReaderViewState {
             }
         }
 
-        let default_brush = if is_h6 || is_quote || is_completed_task {
+        let default_brush = if is_h6 || is_quote {
             &brushes.muted
         } else if is_heading {
             &brushes.heading
@@ -2202,6 +2243,8 @@ impl ReaderViewState {
         alignments: &[TableAlign],
         rows: &[Vec<Vec<RichSpan>>],
         active_match_idx: Option<usize>,
+        sel_start: Option<DocPos>,
+        sel_end: Option<DocPos>,
     ) {
         let top0 = metric.y_top - self.scroll_y;
         let cell_pad_x = 10.0;
@@ -2261,6 +2304,46 @@ impl ReaderViewState {
                 ) {
                     let tx = col_x + cell_pad_x;
                     let ty = row_y + cell_pad_y;
+
+                    if let (Some(a), Some(b)) = (sel_start, sel_end) {
+                        let cell_start = DocPos {
+                            block: block_idx,
+                            cell_idx: Some((r_idx, c_idx)),
+                            utf16_offset: 0,
+                        };
+                        let cell_end = DocPos {
+                            utf16_offset: flat.utf16_len,
+                            ..cell_start
+                        };
+                        let start = if a.cell_idx == cell_start.cell_idx && a.block == block_idx {
+                            a.utf16_offset
+                        } else if cell_start >= a {
+                            0
+                        } else {
+                            flat.utf16_len
+                        };
+                        let end = if b.cell_idx == cell_start.cell_idx && b.block == block_idx {
+                            b.utf16_offset
+                        } else if cell_end <= b {
+                            flat.utf16_len
+                        } else {
+                            0
+                        };
+                        if end > start {
+                            draw_text_range_rects(
+                                rt,
+                                &layout,
+                                tx,
+                                ty,
+                                start,
+                                end - start,
+                                &brushes.selection,
+                                None,
+                                0.0,
+                                1.5,
+                            );
+                        }
+                    }
 
                     // 行内代码胶囊底色
                     for sp in &flat.ranges {
@@ -2466,9 +2549,10 @@ impl ReaderViewState {
             DWRITE_TEXT_ALIGNMENT_LEADING,
         ) {
             let lw: Vec<u16> = label.encode_utf16().collect();
-            if let Ok(layout) =
-                unsafe { self.dwrite_factory.CreateTextLayout(&lw, &fmt, (w - 28.0).max(80.0), 40.0) }
-            {
+            if let Ok(layout) = unsafe {
+                self.dwrite_factory
+                    .CreateTextLayout(&lw, &fmt, (w - 28.0).max(80.0), 40.0)
+            } {
                 unsafe {
                     rt.DrawTextLayout(
                         Vector2 {
@@ -2489,6 +2573,93 @@ impl ReaderViewState {
         self.rebuild_layout_metrics_if_needed();
         if self.metrics.is_empty() {
             return (None, None);
+        }
+
+        // 表格单元格有独立的 DirectWrite 布局，按单元格与文字偏移定位选区。
+        for (i, block) in self.doc.blocks.iter().enumerate() {
+            let BlockKind::Table {
+                alignments, rows, ..
+            } = &block.kind
+            else {
+                continue;
+            };
+            let Some(metric) = self.metrics.get(i) else {
+                continue;
+            };
+            let Some(tm) = self.table_metrics.get(&i) else {
+                continue;
+            };
+            if doc_y < metric.y_top || doc_y > metric.y_top + metric.height {
+                continue;
+            }
+
+            let mut row_y = metric.y_top;
+            for (r_idx, row) in rows.iter().enumerate() {
+                let rh = tm.row_heights.get(r_idx).copied().unwrap_or(32.0);
+                if doc_y <= row_y + rh {
+                    let mut col_x = tm.table_x;
+                    for (c_idx, &cw) in tm.col_widths.iter().enumerate() {
+                        if x_dip <= col_x + cw || c_idx + 1 == tm.col_widths.len() {
+                            let spans = row.get(c_idx).map(Vec::as_slice).unwrap_or(&[]);
+                            let flat = flatten_spans(spans, false);
+                            let weight = if r_idx == 0 {
+                                DWRITE_FONT_WEIGHT_SEMI_BOLD
+                            } else {
+                                DWRITE_FONT_WEIGHT_NORMAL
+                            };
+                            let align = table_align_to_dwrite(
+                                alignments.get(c_idx).copied().unwrap_or(TableAlign::None),
+                            );
+                            let inner_w = (cw - 20.0).max(20.0);
+                            if let Ok((layout, _)) = self.build_spans_layout(
+                                spans,
+                                self.body_font_name(),
+                                (self.config.font_size * 0.92).max(12.0),
+                                weight,
+                                1.45,
+                                inner_w,
+                                align,
+                                false,
+                            ) {
+                                let mut trailing = windows::core::BOOL(0);
+                                let mut inside = windows::core::BOOL(0);
+                                let mut hit = DWRITE_HIT_TEST_METRICS::default();
+                                let _ = unsafe {
+                                    layout.HitTestPoint(
+                                        (x_dip - col_x - 10.0).max(0.0),
+                                        (doc_y - row_y - 8.0).max(0.0),
+                                        &mut trailing,
+                                        &mut inside,
+                                        &mut hit,
+                                    )
+                                };
+                                let mut offset = hit.textPosition;
+                                if trailing.as_bool() {
+                                    offset = offset.saturating_add(hit.length);
+                                }
+                                return (
+                                    Some(DocPos {
+                                        block: i,
+                                        cell_idx: Some((r_idx, c_idx)),
+                                        utf16_offset: offset.min(flat.utf16_len),
+                                    }),
+                                    None,
+                                );
+                            }
+                            return (
+                                Some(DocPos {
+                                    block: i,
+                                    cell_idx: Some((r_idx, c_idx)),
+                                    utf16_offset: 0,
+                                }),
+                                None,
+                            );
+                        }
+                        col_x += cw;
+                    }
+                }
+                row_y += rh;
+            }
         }
 
         // 查找最接近的文本块
@@ -2535,6 +2706,7 @@ impl ReaderViewState {
             return (
                 Some(DocPos {
                     block: idx,
+                    cell_idx: None,
                     utf16_offset: 0,
                 }),
                 None,
@@ -2564,6 +2736,7 @@ impl ReaderViewState {
         (
             Some(DocPos {
                 block: idx,
+                cell_idx: None,
                 utf16_offset: offset,
             }),
             link,
@@ -2592,8 +2765,65 @@ impl ReaderViewState {
         for idx in a.block..=b.block.min(self.doc.blocks.len().saturating_sub(1)) {
             if matches!(
                 self.doc.blocks[idx].kind,
-                BlockKind::ThematicBreak | BlockKind::Image { .. } | BlockKind::Table { .. }
+                BlockKind::ThematicBreak | BlockKind::Image { .. }
             ) {
+                continue;
+            }
+            if let BlockKind::Table { rows, .. } = &self.doc.blocks[idx].kind {
+                let mut cells = Vec::new();
+                for (r_idx, row) in rows.iter().enumerate() {
+                    for (c_idx, cell) in row.iter().enumerate() {
+                        let flat = flatten_spans(cell, false);
+                        let cell_start = DocPos {
+                            block: idx,
+                            cell_idx: Some((r_idx, c_idx)),
+                            utf16_offset: 0,
+                        };
+                        let cell_end = DocPos {
+                            utf16_offset: flat.utf16_len,
+                            ..cell_start
+                        };
+                        if cell_end < a || cell_start > b {
+                            continue;
+                        }
+                        let start = if a <= cell_start {
+                            0
+                        } else {
+                            a.utf16_offset.min(flat.utf16_len)
+                        };
+                        let end = if b >= cell_end {
+                            flat.utf16_len
+                        } else {
+                            b.utf16_offset.min(flat.utf16_len)
+                        };
+                        if end < start {
+                            continue;
+                        }
+                        let wide: Vec<u16> = flat.text.encode_utf16().collect();
+                        cells.push((
+                            r_idx,
+                            c_idx,
+                            String::from_utf16_lossy(&wide[start as usize..end as usize])
+                                .replace('\u{2009}', ""),
+                        ));
+                    }
+                }
+                let mut table_parts = Vec::new();
+                let mut previous = None;
+                for (row, col, text) in cells {
+                    if let Some((prev_row, prev_col)) = previous {
+                        table_parts.push(if row == prev_row && col > prev_col {
+                            "\t"
+                        } else {
+                            "\n"
+                        }.to_string());
+                    }
+                    table_parts.push(text);
+                    previous = Some((row, col));
+                }
+                if !table_parts.is_empty() {
+                    out_parts.push(table_parts.concat());
+                }
                 continue;
             }
             let is_code = matches!(self.doc.blocks[idx].kind, BlockKind::CodeBlock { .. });
@@ -2646,6 +2876,61 @@ impl ReaderViewState {
         }
     }
 
+    fn notify_parent_task_toggle(&self, block_idx: usize, marker_offset: usize) {
+        if let Ok(parent) = unsafe { GetParent(self.hwnd) }
+            && !parent.is_invalid()
+            && !parent.0.is_null()
+        {
+            let _ = unsafe {
+                PostMessageW(
+                    Some(parent),
+                    crate::ui::WM_APP_READER_TASK_TOGGLE,
+                    WPARAM(block_idx),
+                    LPARAM(marker_offset as isize),
+                )
+            };
+        }
+    }
+
+    /// 命中检测任务列表左侧复选框舒适热区（`22×22 DIP`，距正文首字保留 `4 DIP` 间隔不干扰划词）。
+    ///
+    /// 返回 `Some((block_index, marker_byte_offset))`。
+    fn hit_test_task_checkbox(&self, x_dip: f32, doc_y: f32) -> Option<(usize, usize)> {
+        if self.is_empty_welcome || self.error_banner.is_some() || self.metrics.is_empty() {
+            return None;
+        }
+        let (left, _, _) = self.page_geometry();
+        let start = self
+            .metrics
+            .partition_point(|m| m.y_top + m.height < doc_y - 8.0);
+        for (idx, metric) in self.metrics.iter().enumerate().skip(start) {
+            if metric.y_top > doc_y + 8.0 {
+                break;
+            }
+            if let Some(block) = self.doc.blocks.get(idx)
+                && let BlockKind::ListItem {
+                    depth,
+                    task: Some(_),
+                    task_offset: Some(offset),
+                    ..
+                } = block.kind
+            {
+                let base_x = left + f32::from(depth) * 22.0;
+                let bx = base_x + 4.0;
+                let by =
+                    metric.text_y + self.config.font_size * self.config.line_height * 0.48 - 7.0;
+                if x_dip >= bx - 4.0
+                    && x_dip <= bx + 18.0
+                    && doc_y >= by - 4.0
+                    && doc_y <= by + 18.0
+                {
+                    return Some((idx, offset));
+                }
+            }
+        }
+        None
+    }
+
     fn on_mouse_down(&mut self, x_px: i32, y_px: i32) {
         let _ = unsafe { SetFocus(Some(self.hwnd)) };
         self.rebuild_layout_metrics_if_needed();
@@ -2675,6 +2960,18 @@ impl ReaderViewState {
         }
 
         let doc_y = y + self.scroll_y;
+
+        // 其次命中任务列表复选框：直接切换勾选并通知主窗口原子落盘，不触发划词
+        if let Some((block_idx, marker_offset)) = self.hit_test_task_checkbox(x, doc_y) {
+            self.selecting = false;
+            self.sel_anchor = None;
+            self.sel_focus = None;
+            self.hovered_task_block = Some(block_idx);
+            self.notify_parent_task_toggle(block_idx, marker_offset);
+            self.invalidate();
+            return;
+        }
+
         let (pos, _) = self.hit_test_doc(x, doc_y);
 
         self.selecting = true;
@@ -2686,6 +2983,24 @@ impl ReaderViewState {
             SetCapture(self.hwnd);
         }
         self.invalidate();
+    }
+
+    fn on_cell_double_click(&mut self, x_px: i32, y_px: i32) {
+        let x = self.px_to_dip(x_px);
+        let y = self.px_to_dip(y_px) + self.scroll_y;
+        if let (Some(mut pos), _) = self.hit_test_doc(x, y)
+            && let Some((row, col)) = pos.cell_idx
+            && let Some(BlockKind::Table { rows, .. }) = self.doc.blocks.get(pos.block).map(|b| &b.kind)
+            && let Some(cell) = rows.get(row).and_then(|r| r.get(col))
+        {
+            pos.utf16_offset = 0;
+            self.sel_anchor = Some(pos);
+            pos.utf16_offset = flatten_spans(cell, false).utf16_len;
+            self.sel_focus = Some(pos);
+            self.selecting = false;
+            let _ = unsafe { ReleaseCapture() };
+            self.invalidate();
+        }
     }
 
     fn on_mouse_move(&mut self, x_px: i32, y_px: i32) {
@@ -2724,10 +3039,12 @@ impl ReaderViewState {
                 {
                     self.sel_anchor = Some(DocPos {
                         block: a.block,
+                        cell_idx: None,
                         utf16_offset: 0,
                     });
                     self.sel_focus = Some(DocPos {
                         block: a.block,
+                        cell_idx: None,
                         utf16_offset: m.utf16_len,
                     });
                 }
@@ -2736,14 +3053,27 @@ impl ReaderViewState {
             return;
         }
 
-        let over_sb = self
-            .scrollbar_geometry()
-            .is_some_and(|sb| x >= sb.hit_left && x <= self.client_w && y >= 0.0 && y <= self.client_h);
+        let over_sb = self.scrollbar_geometry().is_some_and(|sb| {
+            x >= sb.hit_left && x <= self.client_w && y >= 0.0 && y <= self.client_h
+        });
         if over_sb != self.scrollbar_hovered {
             self.scrollbar_hovered = over_sb;
             self.invalidate();
         }
         if over_sb {
+            self.hovered_link = None;
+            if self.hovered_task_block.take().is_some() {
+                self.invalidate();
+            }
+            return;
+        }
+
+        let next_task = self.hit_test_task_checkbox(x, doc_y).map(|(b, _)| b);
+        if next_task != self.hovered_task_block {
+            self.hovered_task_block = next_task;
+            self.invalidate();
+        }
+        if next_task.is_some() {
             self.hovered_link = None;
             return;
         }
@@ -2787,18 +3117,17 @@ impl ReaderViewState {
             if self.normalized_selection().0.is_none() && dist > 12.0 {
                 let top_y = self.drag_start_dip.1.min(y) + self.scroll_y;
                 let bot_y = self.drag_start_dip.1.max(y) + self.scroll_y;
-                if let Some((bi, m)) = self
-                    .metrics
-                    .iter()
-                    .enumerate()
-                    .find(|(_, m)| m.utf16_len > 0 && m.y_top + m.height >= top_y && m.y_top <= bot_y + 40.0)
-                {
+                if let Some((bi, m)) = self.metrics.iter().enumerate().find(|(_, m)| {
+                    m.utf16_len > 0 && m.y_top + m.height >= top_y && m.y_top <= bot_y + 40.0
+                }) {
                     self.sel_anchor = Some(DocPos {
                         block: bi,
+                        cell_idx: None,
                         utf16_offset: 0,
                     });
                     self.sel_focus = Some(DocPos {
                         block: bi,
+                        cell_idx: None,
                         utf16_offset: m.utf16_len.min(120),
                     });
                 }
@@ -3039,7 +3368,8 @@ fn draw_text_range_rects(
         return;
     }
     let mut actual_count = 0u32;
-    let _ = unsafe { layout.HitTestTextRange(start, len, origin_x, origin_y, None, &mut actual_count) };
+    let _ =
+        unsafe { layout.HitTestTextRange(start, len, origin_x, origin_y, None, &mut actual_count) };
     if actual_count == 0 {
         return;
     }
@@ -3116,14 +3446,8 @@ fn resolve_local_image_path(url: &str, doc_dir: Option<&Path>) -> Option<PathBuf
 
 /// 仅允许安全外部协议（`http://`、`https://`、`mailto:`）按需动态调用 `shell32.dll!ShellExecuteW` 打开。
 pub(crate) fn open_safe_link(url: &str) {
-    type ShellExecuteWFn = unsafe extern "system" fn(
-        HWND,
-        PCWSTR,
-        PCWSTR,
-        PCWSTR,
-        PCWSTR,
-        i32,
-    ) -> HINSTANCE;
+    type ShellExecuteWFn =
+        unsafe extern "system" fn(HWND, PCWSTR, PCWSTR, PCWSTR, PCWSTR, i32) -> HINSTANCE;
     let trimmed = url.trim();
     let lower = trimmed.to_ascii_lowercase();
     if !(lower.starts_with("https://")
@@ -3288,6 +3612,38 @@ unsafe extern "system" fn reader_wnd_proc(
             state.on_mouse_down(x, y);
             LRESULT(0)
         }
+        WM_LBUTTONDBLCLK => {
+            let (x, y) = lparam_xy(lparam);
+            state.on_cell_double_click(x, y);
+            LRESULT(0)
+        }
+        WM_CONTEXTMENU => {
+            if state.normalized_selection().0.is_none() {
+                return LRESULT(0);
+            }
+            if let Ok(menu) = unsafe { CreatePopupMenu() } {
+                let _ = unsafe { AppendMenuW(menu, MF_STRING, 1, w!("复制\tCtrl+C")) };
+                let x = (lparam.0 as u32 & 0xFFFF) as i16 as i32;
+                let y = ((lparam.0 as u32 >> 16) & 0xFFFF) as i16 as i32;
+                let command = unsafe {
+                    TrackPopupMenu(
+                        menu,
+                        TPM_RIGHTBUTTON | TPM_RETURNCMD,
+                        x,
+                        y,
+                        None,
+                        hwnd,
+                        None,
+                    )
+                };
+                let _ = unsafe { DestroyMenu(menu) };
+                if command.0 == 1 {
+                    let text = state.extract_selected_text();
+                    let _ = write_clipboard_unicode(&text);
+                }
+            }
+            LRESULT(0)
+        }
         WM_MOUSEMOVE => {
             if !state.tracking_mouse_leave {
                 let mut tme = TRACKMOUSEEVENT {
@@ -3306,8 +3662,15 @@ unsafe extern "system" fn reader_wnd_proc(
         }
         WM_MOUSELEAVE => {
             state.tracking_mouse_leave = false;
+            let mut need_redraw = false;
             if !state.scrollbar_dragging && state.scrollbar_hovered {
                 state.scrollbar_hovered = false;
+                need_redraw = true;
+            }
+            if state.hovered_task_block.take().is_some() {
+                need_redraw = true;
+            }
+            if need_redraw {
                 state.invalidate();
             }
             LRESULT(0)
@@ -3331,7 +3694,7 @@ unsafe extern "system" fn reader_wnd_proc(
                 // HTCLIENT
                 let cur_id = if state.scrollbar_dragging || state.scrollbar_hovered {
                     IDC_ARROW
-                } else if state.hovered_link.is_some() {
+                } else if state.hovered_task_block.is_some() || state.hovered_link.is_some() {
                     IDC_HAND
                 } else {
                     IDC_IBEAM

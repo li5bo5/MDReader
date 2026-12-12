@@ -136,8 +136,7 @@ fn highlight_generic(lang: Lang, code: &str) -> Vec<RichSpan> {
         }
 
         // Step 2: 字符串与字符字面量
-        if lang == Lang::Python
-            && (code[i..].starts_with("\"\"\"") || code[i..].starts_with("'''"))
+        if lang == Lang::Python && (code[i..].starts_with("\"\"\"") || code[i..].starts_with("'''"))
         {
             let delim = &bytes[i..i + 3];
             let end = scan_python_triple_quote(code, i, delim);
@@ -261,7 +260,11 @@ fn may_start_special_token(lang: Lang, bytes: &[u8], idx: usize) -> bool {
         || b == b'"'
         || b == b'\''
         || (b == b'`' && matches!(lang, Lang::JsTs | Lang::Shell))
-        || (b == b'/' && matches!(lang, Lang::Rust | Lang::Cpp | Lang::JsTs | Lang::Json | Lang::Sql))
+        || (b == b'/'
+            && matches!(
+                lang,
+                Lang::Rust | Lang::Cpp | Lang::JsTs | Lang::Json | Lang::Sql
+            ))
         || (b == b'#' && matches!(lang, Lang::Python | Lang::Shell))
         || (b == b'-' && lang == Lang::Sql)
 }
@@ -280,8 +283,10 @@ fn has_line_comment_prefix(lang: Lang, bytes: &[u8], i: usize) -> bool {
 
 #[inline]
 fn has_block_comment_start(lang: Lang, bytes: &[u8], i: usize) -> bool {
-    matches!(lang, Lang::Rust | Lang::Cpp | Lang::JsTs | Lang::Json | Lang::Sql)
-        && bytes[i] == b'/'
+    matches!(
+        lang,
+        Lang::Rust | Lang::Cpp | Lang::JsTs | Lang::Json | Lang::Sql
+    ) && bytes[i] == b'/'
         && bytes.get(i + 1) == Some(&b'*')
 }
 
@@ -830,9 +835,7 @@ fn is_keyword(lang: Lang, ident: &str) -> bool {
                 "commit",
                 "rollback",
             ];
-            SQL_KEYWORDS
-                .iter()
-                .any(|kw| ident.eq_ignore_ascii_case(kw))
+            SQL_KEYWORDS.iter().any(|kw| ident.eq_ignore_ascii_case(kw))
         }
         Lang::Markup => false,
     }
@@ -882,9 +885,9 @@ fn highlight_markup(code: &str) -> Vec<RichSpan> {
         }
 
         if bytes[i] == b'<'
-            && bytes.get(i + 1).is_some_and(|&b| {
-                b.is_ascii_alphabetic() || matches!(b, b'/' | b'!' | b'?')
-            })
+            && bytes
+                .get(i + 1)
+                .is_some_and(|&b| b.is_ascii_alphabetic() || matches!(b, b'/' | b'!' | b'?'))
         {
             at_line_indent = false;
             let mut tag_end = i + 1;
@@ -1002,8 +1005,16 @@ mod tests {
             ("python", "def greet(): return \"你好\"", TokenKind::Keyword),
             ("json", "{\"ok\": true, \"n\": 12}", TokenKind::Keyword),
             ("powershell", "if ($true) { 'ok' }", TokenKind::Keyword),
-            ("sql", "SELECT id FROM users WHERE name = 'a''b';", TokenKind::Keyword),
-            ("html", "<!-- c --><div class=\"x\">hi</div>", TokenKind::Comment),
+            (
+                "sql",
+                "SELECT id FROM users WHERE name = 'a''b';",
+                TokenKind::Keyword,
+            ),
+            (
+                "html",
+                "<!-- c --><div class=\"x\">hi</div>",
+                TokenKind::Comment,
+            ),
         ];
 
         for (lang, src, expected_kind) in cases {
@@ -1043,17 +1054,59 @@ mod tests {
         assert_eq!(concat_spans(&spans), src);
 
         // 验证 `'a` 生命周期没有把后续整段吞成字符串
-        assert!(spans.iter().any(|s| s.highlight == Some(TokenKind::Keyword) && s.text == "let"));
-        assert!(spans.iter().any(|s| s.highlight == Some(TokenKind::Comment) && s.text.contains("still comment")));
-        assert!(spans.iter().any(|s| s.highlight == Some(TokenKind::String) && s.text == "'\\n'"));
-        assert!(spans.iter().any(|s| s.highlight == Some(TokenKind::String) && s.text == "'🦀'"));
-        assert!(spans.iter().any(|s| s.highlight == Some(TokenKind::String) && s.text == "r#\"hello \"world\"\"#"));
-        assert!(spans.iter().any(|s| s.highlight == Some(TokenKind::String) && s.text == "r##\"nested \"# ok\"##"));
+        assert!(
+            spans
+                .iter()
+                .any(|s| s.highlight == Some(TokenKind::Keyword) && s.text == "let")
+        );
+        assert!(
+            spans.iter().any(
+                |s| s.highlight == Some(TokenKind::Comment) && s.text.contains("still comment")
+            )
+        );
+        assert!(
+            spans
+                .iter()
+                .any(|s| s.highlight == Some(TokenKind::String) && s.text == "'\\n'")
+        );
+        assert!(
+            spans
+                .iter()
+                .any(|s| s.highlight == Some(TokenKind::String) && s.text == "'🦀'")
+        );
+        assert!(
+            spans
+                .iter()
+                .any(|s| s.highlight == Some(TokenKind::String)
+                    && s.text == "r#\"hello \"world\"\"#")
+        );
+        assert!(
+            spans
+                .iter()
+                .any(|s| s.highlight == Some(TokenKind::String)
+                    && s.text == "r##\"nested \"# ok\"##")
+        );
         // 验证 `1..10` 被拆为 `1`, `..`, `10` 而非错误浮点
-        assert!(spans.iter().any(|s| s.highlight == Some(TokenKind::Number) && s.text == "1"));
-        assert!(spans.iter().any(|s| s.highlight == Some(TokenKind::Number) && s.text == "10"));
-        assert!(spans.iter().any(|s| s.highlight == Some(TokenKind::Number) && s.text == "3.14f64"));
-        assert!(spans.iter().any(|s| s.highlight == Some(TokenKind::TypeOrFn) && s.text == "println"));
+        assert!(
+            spans
+                .iter()
+                .any(|s| s.highlight == Some(TokenKind::Number) && s.text == "1")
+        );
+        assert!(
+            spans
+                .iter()
+                .any(|s| s.highlight == Some(TokenKind::Number) && s.text == "10")
+        );
+        assert!(
+            spans
+                .iter()
+                .any(|s| s.highlight == Some(TokenKind::Number) && s.text == "3.14f64")
+        );
+        assert!(
+            spans
+                .iter()
+                .any(|s| s.highlight == Some(TokenKind::TypeOrFn) && s.text == "println")
+        );
     }
 
     #[test]
@@ -1061,8 +1114,16 @@ mod tests {
         let src = "# 中文注释 🚀\ndoc = \"\"\"line1\n\\\"quoted\\\"\nline2\"\"\"\ns = \"unterminated \\中";
         let spans = highlight_code(Some("py"), src);
         assert_eq!(concat_spans(&spans), src);
-        assert!(spans.iter().any(|s| s.highlight == Some(TokenKind::Comment) && s.text.contains("中文注释")));
-        assert!(spans.iter().any(|s| s.highlight == Some(TokenKind::String) && s.text.contains("line2")));
+        assert!(
+            spans
+                .iter()
+                .any(|s| s.highlight == Some(TokenKind::Comment) && s.text.contains("中文注释"))
+        );
+        assert!(
+            spans
+                .iter()
+                .any(|s| s.highlight == Some(TokenKind::String) && s.text.contains("line2"))
+        );
     }
 
     #[test]
@@ -1070,8 +1131,20 @@ mod tests {
         let src = "# 标题\n使用 `code` 与 <span id=\"v\">内容</span> <!-- 注释 -->";
         let spans = highlight_code(Some("markdown"), src);
         assert_eq!(concat_spans(&spans), src);
-        assert!(spans.iter().any(|s| s.highlight == Some(TokenKind::Keyword) && s.text == "# 标题"));
-        assert!(spans.iter().any(|s| s.highlight == Some(TokenKind::String) && s.text == "`code`"));
-        assert!(spans.iter().any(|s| s.highlight == Some(TokenKind::Comment) && s.text == "<!-- 注释 -->"));
+        assert!(
+            spans
+                .iter()
+                .any(|s| s.highlight == Some(TokenKind::Keyword) && s.text == "# 标题")
+        );
+        assert!(
+            spans
+                .iter()
+                .any(|s| s.highlight == Some(TokenKind::String) && s.text == "`code`")
+        );
+        assert!(
+            spans
+                .iter()
+                .any(|s| s.highlight == Some(TokenKind::Comment) && s.text == "<!-- 注释 -->")
+        );
     }
 }

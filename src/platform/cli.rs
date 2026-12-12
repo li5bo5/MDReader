@@ -13,7 +13,9 @@ use std::os::windows::ffi::OsStrExt;
 use std::path::PathBuf;
 
 use windows::Win32::Foundation::{HANDLE, INVALID_HANDLE_VALUE};
-use windows::Win32::Storage::FileSystem::{FILE_TYPE_CHAR, FILE_TYPE_UNKNOWN, GetFileType, WriteFile};
+use windows::Win32::Storage::FileSystem::{
+    FILE_TYPE_CHAR, FILE_TYPE_UNKNOWN, GetFileType, WriteFile,
+};
 use windows::Win32::System::Console::{
     ATTACH_PARENT_PROCESS, AttachConsole, GetStdHandle, STD_ERROR_HANDLE, STD_HANDLE,
     STD_OUTPUT_HANDLE, WriteConsoleW,
@@ -64,7 +66,8 @@ impl Error for CliError {}
 fn strip_os_prefix(arg: &OsStr, prefix: &str) -> Option<OsString> {
     let arg_units: Vec<u16> = arg.encode_wide().collect();
     let prefix_units: Vec<u16> = prefix.encode_utf16().collect();
-    if arg_units.len() >= prefix_units.len() && arg_units[..prefix_units.len()] == prefix_units[..] {
+    if arg_units.len() >= prefix_units.len() && arg_units[..prefix_units.len()] == prefix_units[..]
+    {
         use std::os::windows::ffi::OsStringExt;
         Some(OsString::from_wide(&arg_units[prefix_units.len()..]))
     } else {
@@ -321,8 +324,14 @@ mod tests {
 
     #[test]
     fn test_parse_register_unregister_help_and_conflicts() {
-        assert_eq!(parse_args(args(&["--register"])).unwrap(), CliAction::RegisterAssoc);
-        assert_eq!(parse_args(args(&["--unregister"])).unwrap(), CliAction::UnregisterAssoc);
+        assert_eq!(
+            parse_args(args(&["--register"])).unwrap(),
+            CliAction::RegisterAssoc
+        );
+        assert_eq!(
+            parse_args(args(&["--unregister"])).unwrap(),
+            CliAction::UnregisterAssoc
+        );
         assert_eq!(parse_args(args(&["--help"])).unwrap(), CliAction::ShowHelp);
         assert_eq!(parse_args(args(&["-h"])).unwrap(), CliAction::ShowHelp);
 

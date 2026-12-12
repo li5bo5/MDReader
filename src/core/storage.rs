@@ -460,7 +460,8 @@ mod tests {
         fn new(label: &str) -> Self {
             let seq = TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
             let pid = std::process::id();
-            let dir = std::env::temp_dir().join(format!("mdreader_storage_test_{label}_{pid}_{seq}"));
+            let dir =
+                std::env::temp_dir().join(format!("mdreader_storage_test_{label}_{pid}_{seq}"));
             fs::create_dir_all(&dir).expect("应能创建测试临时目录");
             Self { path: dir }
         }
@@ -543,7 +544,10 @@ mod tests {
         assert!(!loaded.meta.was_lossy_utf8);
 
         save_document_atomic(&file_path, "", &loaded.meta).expect("应保留 BOM 写回");
-        assert_eq!(fs::read(&file_path).expect("读取验证"), vec![0xEF, 0xBB, 0xBF]);
+        assert_eq!(
+            fs::read(&file_path).expect("读取验证"),
+            vec![0xEF, 0xBB, 0xBF]
+        );
     }
 
     #[test]
@@ -614,8 +618,11 @@ mod tests {
         let dir = TestTempDir::new("non_utf8");
         let path = dir.path.join("gbk.md");
         // 含非法 UTF-8 字节序列（例如 GBK "中文" + 0xFF 0xFE）
-        fs::write(&path, [b'#', b' ', 0xD6, 0xD0, 0xCE, 0xC4, 0xFF, 0xFE, b'\n'])
-            .expect("写入非 UTF-8 字节");
+        fs::write(
+            &path,
+            [b'#', b' ', 0xD6, 0xD0, 0xCE, 0xC4, 0xFF, 0xFE, b'\n'],
+        )
+        .expect("写入非 UTF-8 字节");
 
         let loaded = load_document(&path).expect("非 UTF-8 应安全降级加载");
         assert!(loaded.meta.was_lossy_utf8);
@@ -676,8 +683,12 @@ mod tests {
             .open(&path)
             .expect("应能以独占方式打开文件");
 
-        let err = save_document_atomic(&path, "# Attempted Update\n", &DocumentEncodingMeta::default())
-            .expect_err("独占锁定目标必须返回错误");
+        let err = save_document_atomic(
+            &path,
+            "# Attempted Update\n",
+            &DocumentEncodingMeta::default(),
+        )
+        .expect_err("独占锁定目标必须返回错误");
         assert!(matches!(err, StorageError::Io(_)));
 
         drop(_lock);
@@ -701,7 +712,8 @@ mod tests {
             line_ending: LineEnding::Lf,
             was_lossy_utf8: false,
         };
-        save_document_atomic(&path, "# 新建文档\n", &meta).expect("目标不存在时应回退 MoveFileExW 创建成功");
+        save_document_atomic(&path, "# 新建文档\n", &meta)
+            .expect("目标不存在时应回退 MoveFileExW 创建成功");
 
         let loaded = load_document(&path).expect("加载新建文件");
         assert!(loaded.meta.has_utf8_bom);

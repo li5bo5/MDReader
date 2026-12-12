@@ -53,9 +53,7 @@ impl RgbColor {
 
     /// 转换为 Win32 GDI / RichEdit 使用的 `COLORREF` (`0x00BBGGRR`)。
     pub const fn to_colorref(self) -> COLORREF {
-        COLORREF(
-            (self.r as u32) | ((self.g as u32) << 8) | ((self.b as u32) << 16),
-        )
+        COLORREF((self.r as u32) | ((self.g as u32) << 8) | ((self.b as u32) << 16))
     }
 
     /// 计算 WCAG 2.1 相对亮度（0.0 ~ 1.0）。
@@ -193,7 +191,11 @@ impl ThemePalette {
             ThemeMode::Dark => true,
             ThemeMode::System => detect_system_is_dark(),
         };
-        let mut p = if use_dark { Self::dark() } else { Self::light() };
+        let mut p = if use_dark {
+            Self::dark()
+        } else {
+            Self::light()
+        };
 
         if let Some(custom) = &cfg.colors {
             if let Some(c) = custom.background.as_deref().and_then(RgbColor::from_hex) {
@@ -216,11 +218,19 @@ impl ThemePalette {
                 p.heading_text = c;
                 p.tok_plain = c;
             }
-            if let Some(c) = custom.code_background.as_deref().and_then(RgbColor::from_hex) {
+            if let Some(c) = custom
+                .code_background
+                .as_deref()
+                .and_then(RgbColor::from_hex)
+            {
                 p.code_bg = c;
                 p.table_header_bg = c;
             }
-            if let Some(c) = custom.quote_background.as_deref().and_then(RgbColor::from_hex) {
+            if let Some(c) = custom
+                .quote_background
+                .as_deref()
+                .and_then(RgbColor::from_hex)
+            {
                 p.quote_bg = c;
             }
             if let Some(c) = custom.link.as_deref().and_then(RgbColor::from_hex) {

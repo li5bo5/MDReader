@@ -222,8 +222,12 @@ fn test_core_storage_readonly_protection_preserves_original_and_cleans_temp() {
     perms.set_readonly(true);
     fs::set_permissions(&doc_path, perms).unwrap();
 
-    let err = save_document_atomic(&doc_path, "# Should Fail\n", &DocumentEncodingMeta::default())
-        .expect_err("只读目标必须拒绝写入");
+    let err = save_document_atomic(
+        &doc_path,
+        "# Should Fail\n",
+        &DocumentEncodingMeta::default(),
+    )
+    .expect_err("只读目标必须拒绝写入");
     match err {
         StorageError::Io(io_err) => assert_eq!(io_err.kind(), ErrorKind::PermissionDenied),
         other => panic!("期望 StorageError::Io(PermissionDenied)，实际: {other:?}"),

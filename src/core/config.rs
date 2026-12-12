@@ -178,9 +178,9 @@ impl Error for ConfigSaveError {
     fn source(&self) -> Option<&(dyn Error + 'static)> {
         match self {
             Self::Storage(err) => Some(err),
-            Self::CorruptConfigProtected
-            | Self::InvalidGeometry { .. }
-            | Self::Serialize(_) => None,
+            Self::CorruptConfigProtected | Self::InvalidGeometry { .. } | Self::Serialize(_) => {
+                None
+            }
         }
     }
 }
@@ -282,9 +282,7 @@ pub fn resolve_config_path_with_appdata(
     if let Some(appdata_dir) = appdata
         && !appdata_dir.as_os_str().is_empty()
     {
-        return appdata_dir
-            .join(APP_CONFIG_DIR_NAME)
-            .join(CONFIG_FILE_NAME);
+        return appdata_dir.join(APP_CONFIG_DIR_NAME).join(CONFIG_FILE_NAME);
     }
 
     portable
@@ -741,7 +739,9 @@ fn parse_color_slot(
         return None;
     }
     let Some(raw) = value.as_str() else {
-        warnings.push(format!("自定义颜色 `colors.{camel}` 必须为 #RRGGBB 字符串，已忽略"));
+        warnings.push(format!(
+            "自定义颜色 `colors.{camel}` 必须为 #RRGGBB 字符串，已忽略"
+        ));
         return None;
     };
     let trimmed = raw.trim();
@@ -857,8 +857,7 @@ pub fn save_window_geometry_if_valid(
             let mut cfg = load_result.config.clone();
             cfg.window_width = width;
             cfg.window_height = height;
-            serde_json::to_value(&cfg)
-                .map_err(|e| ConfigSaveError::Serialize(e.to_string()))?
+            serde_json::to_value(&cfg).map_err(|e| ConfigSaveError::Serialize(e.to_string()))?
         }
         Err(err) => return Err(ConfigSaveError::Storage(StorageError::Io(err))),
     };
@@ -886,7 +885,8 @@ mod tests {
         fn new(label: &str) -> Self {
             let seq = TEST_DIR_SEQ.fetch_add(1, Ordering::Relaxed);
             let pid = std::process::id();
-            let dir = std::env::temp_dir().join(format!("mdreader_config_test_{label}_{pid}_{seq}"));
+            let dir =
+                std::env::temp_dir().join(format!("mdreader_config_test_{label}_{pid}_{seq}"));
             fs::create_dir_all(&dir).expect("应能创建测试临时目录");
             Self { path: dir }
         }
@@ -918,14 +918,14 @@ mod tests {
         fs::create_dir_all(&exe_dir).unwrap();
         fs::create_dir_all(appdata.join(APP_CONFIG_DIR_NAME)).unwrap();
         fs::write(exe_dir.join(CONFIG_FILE_NAME), "{}").unwrap();
-        fs::write(appdata.join(APP_CONFIG_DIR_NAME).join(CONFIG_FILE_NAME), "{}").unwrap();
+        fs::write(
+            appdata.join(APP_CONFIG_DIR_NAME).join(CONFIG_FILE_NAME),
+            "{}",
+        )
+        .unwrap();
 
         let explicit = dir.path.join("custom_nonexistent.json");
-        let resolved = resolve_config_path_with_appdata(
-            Some(&explicit),
-            &exe_dir,
-            Some(&appdata),
-        );
+        let resolved = resolve_config_path_with_appdata(Some(&explicit), &exe_dir, Some(&appdata));
         assert_eq!(resolved, explicit);
     }
 
@@ -939,7 +939,11 @@ mod tests {
 
         let portable = exe_dir.join(CONFIG_FILE_NAME);
         fs::write(&portable, "{}").unwrap();
-        fs::write(appdata.join(APP_CONFIG_DIR_NAME).join(CONFIG_FILE_NAME), "{}").unwrap();
+        fs::write(
+            appdata.join(APP_CONFIG_DIR_NAME).join(CONFIG_FILE_NAME),
+            "{}",
+        )
+        .unwrap();
 
         let resolved = resolve_config_path_with_appdata(None, &exe_dir, Some(&appdata));
         assert_eq!(resolved, portable);
@@ -1376,7 +1380,10 @@ mod tests {
         let err = save_window_geometry_if_valid(&enabled, &p, 0, 0).unwrap_err();
         assert!(matches!(
             err,
-            ConfigSaveError::InvalidGeometry { width: 0, height: 0 }
+            ConfigSaveError::InvalidGeometry {
+                width: 0,
+                height: 0
+            }
         ));
     }
 
@@ -1408,7 +1415,10 @@ mod tests {
         assert_eq!(obj.get("windowHeight").and_then(Value::as_u64), Some(820));
         assert!(!obj.contains_key("window_width"));
         assert_eq!(obj.get("fontSize").and_then(Value::as_u64), Some(999));
-        assert_eq!(obj.get("customNote").and_then(Value::as_str), Some("keep-me"));
+        assert_eq!(
+            obj.get("customNote").and_then(Value::as_str),
+            Some("keep-me")
+        );
         assert_eq!(
             obj.get("colors")
                 .and_then(|c| c.get("background"))

@@ -85,7 +85,9 @@ pub fn normalize_exe_path(exe_path: &Path) -> Result<PathBuf, AssocError> {
         return Err(AssocError::InvalidExePath("路径为空".to_string()));
     }
     if exe_path.encode_wide_contains_nul() {
-        return Err(AssocError::InvalidExePath("路径包含非法 NUL 字符".to_string()));
+        return Err(AssocError::InvalidExePath(
+            "路径包含非法 NUL 字符".to_string(),
+        ));
     }
 
     let resolved = if exe_path.is_absolute() {
@@ -121,9 +123,14 @@ pub fn build_open_command(abs_exe: &Path) -> String {
     format!("\"{}\" \"%1\"", abs_exe.to_string_lossy())
 }
 
-/// 构造 `DefaultIcon` 模板：`"\"<AbsExePath>\",0"`。
+/// 构造软件主程序 `DefaultIcon` 模板：`"\"<AbsExePath>\",0"`（嵌入资源 `1 ICON`）。
 pub fn build_default_icon(abs_exe: &Path) -> String {
     format!("\"{}\",0", abs_exe.to_string_lossy())
+}
+
+/// 构造 `.md` / `.markdown` 文档专属 `DefaultIcon` 模板：`"\"<AbsExePath>\",1"`（嵌入资源 `2 ICON`）。
+pub fn build_document_icon(abs_exe: &Path) -> String {
+    format!("\"{}\",1", abs_exe.to_string_lossy())
 }
 
 /// 获取可执行文件名（默认回退 `"MDReader.exe"`）。
@@ -172,7 +179,10 @@ fn set_hkcu_sz(subkey: &str, value_name: &str, data: &str) -> Result<(), AssocEr
         .map_or(PCWSTR::null(), |v| PCWSTR(v.as_ptr()));
     let data_w = to_wide_null(data);
     let data_bytes = unsafe {
-        std::slice::from_raw_parts(data_w.as_ptr() as *const u8, data_w.len() * std::mem::size_of::<u16>())
+        std::slice::from_raw_parts(
+            data_w.as_ptr() as *const u8,
+            data_w.len() * std::mem::size_of::<u16>(),
+        )
     };
 
     let set_status = unsafe { RegSetValueExW(guard.0, name_ptr, None, REG_SZ, Some(data_bytes)) };
@@ -229,9 +239,7 @@ fn set_hkcu_none(subkey: &str, value_name: &str) -> Result<(), AssocError> {
 fn delete_hkcu_tree_if_exists(subkey: &str) -> Result<(), AssocError> {
     let subkey_w = to_wide_null(subkey);
     let status = unsafe { RegDeleteTreeW(HKEY_CURRENT_USER, PCWSTR(subkey_w.as_ptr())) };
-    if status == WIN32_ERROR(0)
-        || status == ERROR_FILE_NOT_FOUND
-        || status == ERROR_PATH_NOT_FOUND
+    if status == WIN32_ERROR(0) || status == ERROR_FILE_NOT_FOUND || status == ERROR_PATH_NOT_FOUND
     {
         Ok(())
     } else {
@@ -288,7 +296,7 @@ fn delete_hkcu_value_if_exists(subkey: &str, value_name: &str) -> Result<(), Ass
 fn register_under_root(root_prefix: &str, exe_path: &Path) -> Result<(), AssocError> {
     let abs_exe = normalize_exe_path(exe_path)?;
     let open_cmd = build_open_command(&abs_exe);
-    let default_icon = build_default_icon(&abs_exe);
+    let doc_icon = build_document_icon(&abs_exe);
     let exe_name = exe_file_name(&abs_exe);
 
     let classes_root = format!(r"{root_prefix}\Classes");
@@ -297,10 +305,10 @@ fn register_under_root(root_prefix: &str, exe_path: &Path) -> Result<(), AssocEr
     let cap_rel_path = format!(r"{root_prefix}\{REGISTERED_APP_NAME}\Capabilities");
     let reg_apps_key = format!(r"{root_prefix}\RegisteredApplications");
 
-    // 1. ProgID 定义
+    // 1. ProgID 定义（使用独立 Markdown 文档图标索引 1，与软件自身图标索引 0 分离）
     set_hkcu_sz(&prog_id_key, "", FRIENDLY_TYPE_NAME)?;
     set_hkcu_sz(&prog_id_key, "FriendlyTypeName", FRIENDLY_TYPE_NAME)?;
-    set_hkcu_sz(&format!(r"{prog_id_key}\DefaultIcon"), "", &default_icon)?;
+    set_hkcu_sz(&format!(r"{prog_id_key}\DefaultIcon"), "", &doc_icon)?;
     set_hkcu_sz(&format!(r"{prog_id_key}\shell\open\command"), "", &open_cmd)?;
 
     // 2. 扩展名 OpenWithProgids 候选（.md / .markdown）
@@ -309,9 +317,9 @@ fn register_under_root(root_prefix: &str, exe_path: &Path) -> Result<(), AssocEr
         set_hkcu_none(&owp_key, APP_PROG_ID)?;
     }
 
-    // 3. Applications 元数据（同时兼容真实可执行文件名与固定 MDReader.exe）
+    // 3. Applications 元数据（当用户直接“浏览选择 MDReader.exe 始终打开”时，Shell 会读取此 DefaultIcon 作为关联文档图标）
     set_hkcu_sz(&app_meta_key, "FriendlyAppName", REGISTERED_APP_NAME)?;
-    set_hkcu_sz(&format!(r"{app_meta_key}\DefaultIcon"), "", &default_icon)?;
+    set_hkcu_sz(&format!(r"{app_meta_key}\DefaultIcon"), "", &doc_icon)?;
     set_hkcu_sz(
         &format!(r"{app_meta_key}\shell\open\command"),
         "",
@@ -357,16 +365,20 @@ fn unregister_under_root(root_prefix: &str, exe_name_hint: Option<&str>) -> Resu
 
     // 4. 删除 Capabilities 子树并移除 RegisteredApplications 中的 MDReader 值
     delete_hkcu_tree_if_exists(&format!(r"{root_prefix}\{REGISTERED_APP_NAME}"))?;
-    delete_hkcu_value_if_exists(&format!(r"{root_prefix}\RegisteredApplications"), REGISTERED_APP_NAME)?;
+    delete_hkcu_value_if_exists(
+        &format!(r"{root_prefix}\RegisteredApplications"),
+        REGISTERED_APP_NAME,
+    )?;
 
     Ok(())
 }
 
 /// 通知 Windows 资源管理器文件关联已更新（按需懒加载 `shell32.dll`，避免阅读冷启动加载 Shell 子系统）。
 fn notify_shell_assoc_changed() {
-    type ShChangeNotifyFn = unsafe extern "system" fn(i32, u32, *const std::ffi::c_void, *const std::ffi::c_void);
+    type ShChangeNotifyFn =
+        unsafe extern "system" fn(i32, u32, *const std::ffi::c_void, *const std::ffi::c_void);
     const SHCNE_ASSOCCHANGED_VAL: i32 = 0x0800_0000;
-    const SHCNF_IDLIST_VAL: u32 = 0x0000;
+    const SHCNF_IDLIST_FLUSH_VAL: u32 = 0x2000;
     unsafe {
         if let Ok(hmod) = LoadLibraryW(w!("shell32.dll"))
             && let Some(proc) = GetProcAddress(hmod, s!("SHChangeNotify"))
@@ -374,7 +386,7 @@ fn notify_shell_assoc_changed() {
             let func: ShChangeNotifyFn = std::mem::transmute(proc);
             func(
                 SHCNE_ASSOCCHANGED_VAL,
-                SHCNF_IDLIST_VAL,
+                SHCNF_IDLIST_FLUSH_VAL,
                 std::ptr::null(),
                 std::ptr::null(),
             );
@@ -402,8 +414,8 @@ pub fn unregister_md_association() -> Result<(), AssocError> {
 #[cfg(test)]
 mod tests {
     use super::{
-        build_default_icon, build_open_command, delete_hkcu_tree_if_exists, normalize_exe_path,
-        register_under_root, set_hkcu_sz, unregister_under_root,
+        build_default_icon, build_document_icon, build_open_command, delete_hkcu_tree_if_exists,
+        normalize_exe_path, register_under_root, set_hkcu_sz, unregister_under_root,
     };
     use crate::platform::{APP_PROG_ID, REGISTERED_APP_NAME};
     use std::path::Path;
@@ -432,7 +444,12 @@ mod tests {
         let name_w: Option<Vec<u16>> = if value_name.is_empty() {
             None
         } else {
-            Some(value_name.encode_utf16().chain(std::iter::once(0)).collect())
+            Some(
+                value_name
+                    .encode_utf16()
+                    .chain(std::iter::once(0))
+                    .collect(),
+            )
         };
         let name_ptr = name_w
             .as_ref()
@@ -465,10 +482,7 @@ mod tests {
             .chunks_exact(2)
             .map(|c| u16::from_le_bytes([c[0], c[1]]))
             .collect();
-        let trimmed = wide
-            .split(|&c| c == 0)
-            .next()
-            .unwrap_or(&[]);
+        let trimmed = wide.split(|&c| c == 0).next().unwrap_or(&[]);
         Some(String::from_utf16_lossy(trimmed))
     }
 
@@ -487,7 +501,10 @@ mod tests {
         {
             return false;
         }
-        let name_w: Vec<u16> = value_name.encode_utf16().chain(std::iter::once(0)).collect();
+        let name_w: Vec<u16> = value_name
+            .encode_utf16()
+            .chain(std::iter::once(0))
+            .collect();
         let mut size = 0u32;
         let st = unsafe {
             RegQueryValueExW(
@@ -514,6 +531,10 @@ mod tests {
             build_default_icon(exe),
             r#""C:\Program Files\My App (测试)\MDReader.exe",0"#
         );
+        assert_eq!(
+            build_document_icon(exe),
+            r#""C:\Program Files\My App (测试)\MDReader.exe",1"#
+        );
     }
 
     #[test]
@@ -532,14 +553,33 @@ mod tests {
         let md_owp = format!(r"{sandbox}\Classes\.md\OpenWithProgids");
         let reg_apps = format!(r"{sandbox}\RegisteredApplications");
         set_hkcu_sz(&md_owp, "ThirdParty.Markdown", "").unwrap();
-        set_hkcu_sz(&reg_apps, "ThirdPartyApp", r"Software\ThirdParty\Capabilities").unwrap();
+        set_hkcu_sz(
+            &reg_apps,
+            "ThirdPartyApp",
+            r"Software\ThirdParty\Capabilities",
+        )
+        .unwrap();
 
         let fake_exe = Path::new(r"C:\Sand Box\MDReader.exe");
         register_under_root(&sandbox, fake_exe).unwrap();
 
         assert_eq!(
-            read_hkcu_sz(&format!(r"{sandbox}\Classes\{APP_PROG_ID}\shell\open\command"), ""),
+            read_hkcu_sz(
+                &format!(r"{sandbox}\Classes\{APP_PROG_ID}\shell\open\command"),
+                ""
+            ),
             Some(r#""C:\Sand Box\MDReader.exe" "%1""#.to_string())
+        );
+        assert_eq!(
+            read_hkcu_sz(&format!(r"{sandbox}\Classes\{APP_PROG_ID}\DefaultIcon"), ""),
+            Some(r#""C:\Sand Box\MDReader.exe",1"#.to_string())
+        );
+        assert_eq!(
+            read_hkcu_sz(
+                &format!(r"{sandbox}\Classes\Applications\MDReader.exe\DefaultIcon"),
+                ""
+            ),
+            Some(r#""C:\Sand Box\MDReader.exe",1"#.to_string())
         );
         assert!(value_exists(&md_owp, APP_PROG_ID));
         assert!(value_exists(

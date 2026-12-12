@@ -8,9 +8,7 @@
 
 use std::mem;
 
-use pulldown_cmark::{
-    Alignment, CodeBlockKind, Event, HeadingLevel, Options, Parser, Tag, TagEnd,
-};
+use pulldown_cmark::{Alignment, CodeBlockKind, Event, HeadingLevel, Options, Parser, Tag, TagEnd};
 
 use crate::core::highlight::highlight_code;
 
@@ -73,6 +71,8 @@ pub enum BlockKind {
         index: Option<u64>,
         depth: u16,
         task: Option<bool>,
+        /// 任务列表 `[ ]`/`[x]`/`[X]` 标记字符在原 Markdown 源码中的精确字节偏移。
+        task_offset: Option<usize>,
     },
     /// GFM 表格（`rows[0]` 为表头，`rows[1..]` 为表体）。
     Table {
@@ -129,10 +129,7 @@ impl ParsedDocument {
                 for span in &block.spans {
                     raw.push_str(&span.text);
                 }
-                let title = raw
-                    .split_whitespace()
-                    .collect::<Vec<_>>()
-                    .join(" ");
+                let title = raw.split_whitespace().collect::<Vec<_>>().join(" ");
                 if !title.is_empty() {
                     items.push(OutlineItem {
                         level,
@@ -242,6 +239,7 @@ struct ListItemFrame {
     index: Option<u64>,
     depth: u16,
     task: Option<bool>,
+    task_offset: Option<usize>,
     spans: RichText,
     emitted: bool,
     in_first_para: bool,
@@ -333,6 +331,7 @@ fn flush_pending_list_item(
                 index: item.index,
                 depth: item.depth,
                 task: item.task,
+                task_offset: item.task_offset,
             },
             spans: mem::take(&mut item.spans),
             quote_depth: 0,
@@ -406,10 +405,7 @@ fn extract_html_tag_name(trimmed: &str) -> Option<String> {
         return None;
     }
     let rest = &after_slash[name.len()..];
-    if rest.is_empty()
-        || rest.starts_with(char::is_whitespace)
-        || rest.starts_with('/')
-    {
+    if rest.is_empty() || rest.starts_with(char::is_whitespace) || rest.starts_with('/') {
         Some(name.to_ascii_lowercase())
     } else {
         None
@@ -700,10 +696,7 @@ pub fn parse_markdown(input: &str) -> ParsedDocument {
                     });
                 }
                 Tag::Item => {
-                    let depth = list_stack
-                        .len()
-                        .saturating_sub(1)
-                        .min(u16::MAX as usize) as u16;
+                    let depth = list_stack.len().saturating_sub(1).min(u16::MAX as usize) as u16;
                     let (ordered, index) = if let Some(state) = list_stack.last_mut() {
                         if state.ordered {
                             let current = state.next_index;
@@ -720,6 +713,7 @@ pub fn parse_markdown(input: &str) -> ParsedDocument {
                         index,
                         depth,
                         task: None,
+                        task_offset: None,
                         spans: Vec::new(),
                         emitted: false,
                         in_first_para: false,
@@ -896,6 +890,7 @@ pub fn parse_markdown(input: &str) -> ParsedDocument {
                                     index: item.index,
                                     depth: item.depth,
                                     task: item.task,
+                                    task_offset: item.task_offset,
                                 },
                                 spans: item.spans,
                                 quote_depth: quote_depth.min(u16::MAX as usize) as u16,
@@ -1028,11 +1023,7 @@ pub fn parse_markdown(input: &str) -> ParsedDocument {
             }
 
             Event::Rule => {
-                flush_pending_list_item(
-                    &mut frames,
-                    &mut blocks,
-                    ev_start_line.saturating_sub(1),
-                );
+                flush_pending_list_item(&mut frames, &mut blocks, ev_start_line.saturating_sub(1));
                 blocks.push(DocBlock {
                     kind: BlockKind::ThematicBreak,
                     spans: Vec::new(),
@@ -1047,12 +1038,11 @@ pub fn parse_markdown(input: &str) -> ParsedDocument {
                     && item.task.is_none()
                 {
                     item.task = Some(checked);
+                    item.task_offset = find_task_marker_byte_offset(input, &range);
                 }
             }
 
-            Event::FootnoteReference(text)
-            | Event::InlineMath(text)
-            | Event::DisplayMath(text) => {
+            Event::FootnoteReference(text) | Event::InlineMath(text) | Event::DisplayMath(text) => {
                 if let Some(spans) = active_spans_mut(&mut frames) {
                     style.push_span(spans, &text, false);
                 }
@@ -1064,6 +1054,39 @@ pub fn parse_markdown(input: &str) -> ParsedDocument {
         blocks,
         total_lines,
     }
+}
+
+/// 从 `pulldown-cmark` 给出的 `TaskListMarker` 源码字节范围中定位 `[ ]`/`[x]`/`[X]` 中间状态字符的字节索引。
+fn find_task_marker_byte_offset(input: &str, range: &std::ops::Range<usize>) -> Option<usize> {
+    let slice = input.as_bytes().get(range.start..range.end)?;
+    for (i, win) in slice.windows(3).enumerate() {
+        if win[0] == b'[' && matches!(win[1], b' ' | b'x' | b'X') && win[2] == b']' {
+            return Some(range.start + i + 1);
+        }
+    }
+    None
+}
+
+/// 在 Markdown 源码的精确字节位置就地翻转任务列表勾选标记（`' '` ↔ `'x'`，大写 `'X'` 翻为 `' '`）。
+///
+/// 由于 `' '`、`'x'`、`'X'` 均为单字节 ASCII，翻转不会改变文件其余任何位置的字节偏移。
+/// 返回 `Some((new_text, new_checked))`；若偏移越界或该处并非合法复选框标记则返回 `None`。
+pub fn toggle_task_marker_at(input: &str, marker_byte_offset: usize) -> Option<(String, bool)> {
+    let bytes = input.as_bytes();
+    if marker_byte_offset == 0 || marker_byte_offset + 1 >= bytes.len() {
+        return None;
+    }
+    if bytes[marker_byte_offset - 1] != b'[' || bytes[marker_byte_offset + 1] != b']' {
+        return None;
+    }
+    let (replacement, new_checked) = match bytes[marker_byte_offset] {
+        b' ' => (b'x', true),
+        b'x' | b'X' => (b' ', false),
+        _ => return None,
+    };
+    let mut out = bytes.to_vec();
+    out[marker_byte_offset] = replacement;
+    String::from_utf8(out).ok().map(|s| (s, new_checked))
 }
 
 #[cfg(test)]
@@ -1145,6 +1168,7 @@ mod tests {
                     index,
                     depth,
                     task,
+                    ..
                 } => Some((*ordered, *index, *depth, *task, plain_text_of(&b.spans))),
                 _ => None,
             })
@@ -1218,10 +1242,7 @@ mod tests {
                 assert_eq!(plain_text_of(&rows[0][3]), "右对齐");
                 assert!(rows[1][0][0].bold);
                 assert!(rows[1][1][0].code);
-                assert_eq!(
-                    rows[1][2][0].link_url.as_deref(),
-                    Some("https://a.test")
-                );
+                assert_eq!(rows[1][2][0].link_url.as_deref(), Some("https://a.test"));
                 assert!(rows[1][3][0].strike);
                 // pulldown-cmark 自动补齐缺失单元格
                 assert_eq!(rows[2].len(), 4);
@@ -1282,23 +1303,29 @@ fn main() {
         let doc = parse_markdown(md);
 
         assert!(doc.blocks.iter().any(|b| {
-            b.kind == BlockKind::Image {
-                url: "a.png".to_string(),
-                alt: "独立图片".to_string(),
-            }
+            b.kind
+                == BlockKind::Image {
+                    url: "a.png".to_string(),
+                    alt: "独立图片".to_string(),
+                }
         }));
+        assert!(
+            doc.blocks.iter().any(|b| {
+                b.kind == BlockKind::Paragraph && plain_text_of(&b.spans) == "前文 "
+            })
+        );
         assert!(doc.blocks.iter().any(|b| {
-            b.kind == BlockKind::Paragraph && plain_text_of(&b.spans) == "前文 "
+            b.kind
+                == BlockKind::Image {
+                    url: "b.png".to_string(),
+                    alt: "内嵌图".to_string(),
+                }
         }));
-        assert!(doc.blocks.iter().any(|b| {
-            b.kind == BlockKind::Image {
-                url: "b.png".to_string(),
-                alt: "内嵌图".to_string(),
-            }
-        }));
-        assert!(doc.blocks.iter().any(|b| {
-            b.kind == BlockKind::Paragraph && plain_text_of(&b.spans) == " 后文"
-        }));
+        assert!(
+            doc.blocks.iter().any(|b| {
+                b.kind == BlockKind::Paragraph && plain_text_of(&b.spans) == " 后文"
+            })
+        );
         assert!(doc.blocks.iter().any(|b| {
             b.kind == BlockKind::Paragraph
                 && b.spans.iter().any(|s| {
@@ -1333,7 +1360,11 @@ fn main() {
         assert!(doc.blocks.iter().any(|b| {
             b.kind == BlockKind::Paragraph && plain_text_of(&b.spans) == "安全容器文字"
         }));
-        assert!(!doc.blocks.iter().any(|b| plain_text_of(&b.spans).contains("隐藏注释")));
+        assert!(
+            !doc.blocks
+                .iter()
+                .any(|b| plain_text_of(&b.spans).contains("隐藏注释"))
+        );
     }
 
     #[test]
@@ -1377,5 +1408,49 @@ fn main() {
         assert_eq!(outline[1].start_line, 5);
         assert_eq!(outline[2].level, 3);
         assert_eq!(outline[2].title, "三级标题");
+    }
+
+    #[test]
+    fn test_task_marker_offset_and_in_place_toggle() {
+        let md = "# 清单\n\n```md\n- [ ] 代码块内假任务\n```\n\n- [ ] 第一项中文\n  - [X] 子项大写勾选\n1. [x] 有序任务\n> - [ ] 引用内任务\n";
+        let doc = parse_markdown(md);
+
+        let task_offsets: Vec<(bool, usize, String)> = doc
+            .blocks
+            .iter()
+            .filter_map(|b| match &b.kind {
+                BlockKind::ListItem {
+                    task: Some(checked),
+                    task_offset: Some(off),
+                    ..
+                } => Some((*checked, *off, plain_text_of(&b.spans))),
+                _ => None,
+            })
+            .collect();
+
+        assert_eq!(task_offsets.len(), 4);
+        assert_eq!(task_offsets[0].0, false);
+        assert_eq!(task_offsets[0].2, "第一项中文");
+        assert_eq!(task_offsets[1].0, true);
+        assert_eq!(task_offsets[2].0, true);
+        assert_eq!(task_offsets[3].0, false);
+
+        // 连续翻转多项，验证所有字节偏移保持 100% 不变且代码块内原样不动
+        let (t1, c1) = toggle_task_marker_at(md, task_offsets[0].1).unwrap();
+        assert!(c1);
+        assert!(t1.contains("- [x] 第一项中文"));
+        assert!(t1.contains("- [ ] 代码块内假任务"));
+
+        let (t2, c2) = toggle_task_marker_at(&t1, task_offsets[1].1).unwrap();
+        assert!(!c2);
+        assert!(t2.contains("  - [ ] 子项大写勾选"));
+
+        let (t3, c3) = toggle_task_marker_at(&t2, task_offsets[3].1).unwrap();
+        assert!(c3);
+        assert!(t3.contains("> - [x] 引用内任务"));
+
+        // 非法或越界偏移必须安全返回 None
+        assert!(toggle_task_marker_at(md, 0).is_none());
+        assert!(toggle_task_marker_at(md, md.len()).is_none());
     }
 }

@@ -21,10 +21,9 @@ use windows::Win32::Graphics::Direct2D::Common::{
 use windows::Win32::Graphics::Direct2D::{
     D2D1_ANTIALIAS_MODE_PER_PRIMITIVE, D2D1_CAP_STYLE_ROUND, D2D1_DRAW_TEXT_OPTIONS_CLIP,
     D2D1_ELLIPSE, D2D1_FACTORY_TYPE_SINGLE_THREADED, D2D1_LINE_JOIN_ROUND,
-    D2D1_RENDER_TARGET_PROPERTIES, D2D1_RENDER_TARGET_TYPE_SOFTWARE,
-    D2D1_RENDER_TARGET_USAGE_NONE, D2D1_ROUNDED_RECT, D2D1_STROKE_STYLE_PROPERTIES,
-    D2D1_TEXT_ANTIALIAS_MODE_CLEARTYPE, D2D1CreateFactory, ID2D1DCRenderTarget, ID2D1Factory,
-    ID2D1RenderTarget, ID2D1StrokeStyle,
+    D2D1_RENDER_TARGET_PROPERTIES, D2D1_RENDER_TARGET_TYPE_SOFTWARE, D2D1_RENDER_TARGET_USAGE_NONE,
+    D2D1_ROUNDED_RECT, D2D1_STROKE_STYLE_PROPERTIES, D2D1_TEXT_ANTIALIAS_MODE_CLEARTYPE,
+    D2D1CreateFactory, ID2D1DCRenderTarget, ID2D1Factory, ID2D1RenderTarget, ID2D1StrokeStyle,
 };
 use windows::Win32::Graphics::DirectWrite::{
     DWRITE_FACTORY_TYPE_SHARED, DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_NORMAL,
@@ -38,20 +37,20 @@ use windows::Win32::Graphics::Dwm::{
 };
 use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM;
 use windows::Win32::Graphics::Gdi::{
-    BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BeginPaint, BitBlt, CreateCompatibleDC,
-    CreateDIBSection, CreateFontW, CreateSolidBrush, DIB_RGB_COLORS, DeleteDC, DeleteObject,
-    EndPaint, FONT_CHARSET, FONT_CLIP_PRECISION, FONT_OUTPUT_PRECISION, FONT_QUALITY, FillRect,
-    GetMonitorInfoW, HBITMAP, HBRUSH, HDC, HFONT, HGDIOBJ, InvalidateRect,
-    MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow, PAINTSTRUCT, RDW_ALLCHILDREN,
-    RDW_ERASE, RDW_FRAME, RDW_INVALIDATE, RedrawWindow, SRCCOPY, ScreenToClient, SelectObject,
-    SetBkColor, SetBkMode, SetTextColor, TRANSPARENT,
+    BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BeginPaint, BitBlt, CreateCompatibleDC, CreateDIBSection,
+    CreateFontW, CreateSolidBrush, DIB_RGB_COLORS, DeleteDC, DeleteObject, EndPaint, FONT_CHARSET,
+    FONT_CLIP_PRECISION, FONT_OUTPUT_PRECISION, FONT_QUALITY, FillRect, GetMonitorInfoW, HBITMAP,
+    HBRUSH, HDC, HFONT, HGDIOBJ, InvalidateRect, MONITOR_DEFAULTTONEAREST, MONITORINFO,
+    MonitorFromWindow, PAINTSTRUCT, RDW_ALLCHILDREN, RDW_ERASE, RDW_FRAME, RDW_INVALIDATE,
+    RedrawWindow, SRCCOPY, ScreenToClient, SelectObject, SetBkColor, SetBkMode, SetTextColor,
+    TRANSPARENT,
 };
 use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress, LoadLibraryW};
-use windows::Win32::UI::Controls::{EM_SETSEL, MARGINS, WM_MOUSELEAVE};
 use windows::Win32::UI::Controls::Dialogs::{
     OFN_EXPLORER, OFN_FILEMUSTEXIST, OFN_HIDEREADONLY, OFN_OVERWRITEPROMPT, OFN_PATHMUSTEXIST,
     OPENFILENAMEW,
 };
+use windows::Win32::UI::Controls::{EM_SETSEL, MARGINS, WM_MOUSELEAVE};
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetFocus, GetKeyState, ReleaseCapture, SetCapture, SetFocus, TME_LEAVE, TRACKMOUSEEVENT,
@@ -62,19 +61,20 @@ use windows::Win32::UI::Shell::HDROP;
 use windows::Win32::UI::WindowsAndMessaging::{
     CREATESTRUCTW, CS_HREDRAW, CS_VREDRAW, CreateIconFromResourceEx, CreateWindowExW, DI_NORMAL,
     DefWindowProcW, DestroyIcon, DestroyWindow, DispatchMessageW, DrawIconEx, EN_CHANGE,
-    ES_AUTOHSCROLL, GWLP_USERDATA, GetClientRect, GetMessageW, GetSystemMetrics,
-    GetWindowLongPtrW, GetWindowRect, GetWindowTextLengthW, GetWindowTextW, HICON, HMENU,
-    HTBOTTOM, HTBOTTOMLEFT, HTBOTTOMRIGHT, HTCAPTION, HTCLIENT, HTLEFT, HTRIGHT, HTTOP, HTTOPLEFT,
-    HTTOPRIGHT, ICON_BIG, ICON_SMALL, IDC_ARROW, IDC_HAND, IDNO, IDOK, IDYES, IsIconic, IsZoomed,
-    KillTimer, LR_DEFAULTCOLOR, LoadCursorW, MB_ICONERROR, MB_ICONINFORMATION, MB_ICONQUESTION,
+    ES_AUTOHSCROLL, GWLP_USERDATA, GetClientRect, GetMessageW, GetSystemMetrics, GetWindowLongPtrW,
+    GetWindowRect, GetWindowTextLengthW, GetWindowTextW, HICON, HMENU, HTBOTTOM, HTBOTTOMLEFT,
+    HTBOTTOMRIGHT, HTCAPTION, HTCLIENT, HTLEFT, HTRIGHT, HTTOP, HTTOPLEFT, HTTOPRIGHT, ICON_BIG,
+    ICON_SMALL, IDC_ARROW, IDC_HAND, IDNO, IDOK, IDYES, IsIconic, IsZoomed, KillTimer,
+    LR_DEFAULTCOLOR, LoadCursorW, MB_ICONERROR, MB_ICONINFORMATION, MB_ICONQUESTION,
     MB_ICONWARNING, MB_OK, MB_OKCANCEL, MB_YESNO, MB_YESNOCANCEL, MSG, MessageBoxW, MoveWindow,
     NCCALCSIZE_PARAMS, PostMessageW, PostQuitMessage, RegisterClassW, SM_CXSCREEN, SM_CYSCREEN,
     SW_HIDE, SW_MAXIMIZE, SW_MINIMIZE, SW_RESTORE, SW_SHOW, SWP_FRAMECHANGED, SWP_NOMOVE,
     SWP_NOSIZE, SWP_NOZORDER, SendMessageW, SetCursor, SetTimer, SetWindowLongPtrW, SetWindowPos,
     SetWindowTextW, ShowWindow, TranslateMessage, WM_ACTIVATE, WM_CLOSE, WM_COMMAND, WM_CREATE,
     WM_CTLCOLOREDIT, WM_CTLCOLORSTATIC, WM_DESTROY, WM_DPICHANGED, WM_DROPFILES, WM_ERASEBKGND,
+    WM_EXITSIZEMOVE,
     WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCCALCSIZE,
-    WM_NCHITTEST, WM_NCDESTROY, WM_NCMOUSEMOVE, WM_PAINT, WM_PRINTCLIENT, WM_SETCURSOR, WM_SETFONT,
+    WM_NCDESTROY, WM_NCHITTEST, WM_NCMOUSEMOVE, WM_PAINT, WM_PRINTCLIENT, WM_SETCURSOR, WM_SETFONT,
     WM_SETICON, WM_SETTINGCHANGE, WM_SIZE, WM_TIMER, WNDCLASSW, WS_BORDER, WS_CHILD,
     WS_CLIPCHILDREN, WS_CLIPSIBLINGS, WS_EX_ACCEPTFILES, WS_OVERLAPPEDWINDOW, WS_TABSTOP,
 };
@@ -86,7 +86,7 @@ use crate::core::config::{
     save_window_geometry_if_valid,
 };
 use crate::core::history::{FileHistory, current_epoch_secs, resolve_history_path};
-use crate::core::markdown::parse_markdown;
+use crate::core::markdown::{parse_markdown, toggle_task_marker_at};
 use crate::core::storage::{
     DocumentEncodingMeta, LoadedDocument, load_document, save_document_atomic,
 };
@@ -96,7 +96,7 @@ use crate::ui::sidebar::{SIDEBAR_WIDTH_DIP, SidebarView};
 use crate::ui::theme::{RgbColor, ThemePalette};
 use crate::ui::{
     APP_DISPLAY_NAME, APP_REPO_URL, APP_VERSION, AppMode, IDC_FIND_INPUT, IDC_FIND_STATUS,
-    IDC_READER, WM_APP_READER_SCROLLED, WM_APP_SIDEBAR_HISTORY_CLEAR,
+    IDC_READER, WM_APP_READER_SCROLLED, WM_APP_READER_TASK_TOGGLE, WM_APP_SIDEBAR_HISTORY_CLEAR,
     WM_APP_SIDEBAR_HISTORY_DELETE, WM_APP_SIDEBAR_HISTORY_OPEN, WM_APP_SIDEBAR_OUTLINE_JUMP,
 };
 
@@ -155,7 +155,11 @@ fn select_ico_png_frame(ico: &[u8], target_px: i32) -> Option<&[u8]> {
 
     for i in 0..count {
         let entry = &ico[6 + i * 16..6 + (i + 1) * 16];
-        let w = if entry[0] == 0 { 256 } else { i32::from(entry[0]) };
+        let w = if entry[0] == 0 {
+            256
+        } else {
+            i32::from(entry[0])
+        };
         let size = u32::from_le_bytes([entry[8], entry[9], entry[10], entry[11]]) as usize;
         let offset = u32::from_le_bytes([entry[12], entry[13], entry[14], entry[15]]) as usize;
         let Some(end) = offset.checked_add(size) else {
@@ -430,7 +434,9 @@ impl MainWindowState {
         }
 
         let logo_px = self.dip(20).max(16);
-        if self.cached_logo_px != logo_px || self.icon_logo.is_invalid() || self.icon_logo.0.is_null()
+        if self.cached_logo_px != logo_px
+            || self.icon_logo.is_invalid()
+            || self.icon_logo.0.is_null()
         {
             if !self.icon_logo.is_invalid() && !self.icon_logo.0.is_null() {
                 let _ = unsafe { DestroyIcon(self.icon_logo) };
@@ -823,6 +829,67 @@ impl MainWindowState {
         }
     }
 
+    /// 将靠屏幕左右边缘吸附的半屏窗口收窄到阅读版心所需宽度。
+    fn fit_snapped_window_to_page_width(&self) {
+        let mut window = RECT::default();
+        let mut client = RECT::default();
+        if unsafe { GetWindowRect(self.hwnd, &mut window) }.is_err()
+            || unsafe { GetClientRect(self.hwnd, &mut client) }.is_err()
+        {
+            return;
+        }
+
+        let monitor = unsafe { MonitorFromWindow(self.hwnd, MONITOR_DEFAULTTONEAREST) };
+        let mut info = MONITORINFO {
+            cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+            ..Default::default()
+        };
+        if !unsafe { GetMonitorInfoW(monitor, &mut info).as_bool() } {
+            return;
+        }
+
+        let work = info.rcWork;
+        let work_w = work.right - work.left;
+        let work_h = work.bottom - work.top;
+        let window_w = window.right - window.left;
+        let window_h = window.bottom - window.top;
+        let near_top = (window.top - work.top).abs() <= 8;
+        let near_bottom = (window.bottom - work.bottom).abs() <= 8;
+        let snapped_left = (window.left - work.left).abs() <= 8;
+        let snapped_right = (window.right - work.right).abs() <= 8;
+        let half_width = window_w * 3 >= work_w && window_w * 3 <= work_w * 2;
+        let tall_snap = window_h * 10 >= work_h * 9 && near_top && near_bottom;
+        if !half_width || !tall_snap || (!snapped_left && !snapped_right) {
+            return;
+        }
+
+        let sidebar_w = self.sidebar_width_px();
+        let page_w = self.dip(self.config.max_width as i32 + (self.config.page_padding as i32 * 2));
+        let desired_client_w = page_w + sidebar_w;
+        let non_client_w = window_w - (client.right - client.left);
+        let desired_w = (desired_client_w + non_client_w).clamp(1, work_w);
+        if (window_w - desired_w).abs() <= 8 {
+            return;
+        }
+
+        let x = if snapped_right {
+            work.right - desired_w
+        } else {
+            work.left
+        };
+        unsafe {
+            let _ = SetWindowPos(
+                self.hwnd,
+                None,
+                x,
+                window.top,
+                desired_w,
+                window_h,
+                SWP_NOZORDER | windows::Win32::UI::WindowsAndMessaging::SWP_NOACTIVATE,
+            );
+        }
+    }
+
     fn current_display_filename(&self) -> String {
         let filename = self
             .current_doc
@@ -868,6 +935,50 @@ impl MainWindowState {
         let _ = self.file_history.save(&self.history_path);
         if let Some(sb) = &mut self.sidebar {
             sb.set_history(self.file_history.entries.clone(), Some(path));
+        }
+    }
+
+    /// 阅读模式下点击任务复选框：就地翻转 Markdown 源码并通过存储层原子写盘，保留 BOM 与换行符。
+    fn toggle_reader_task_checkbox(&mut self, block_idx: usize, marker_offset: usize) {
+        if self.mode != AppMode::Reading {
+            return;
+        }
+        let Some(doc) = &self.current_doc else {
+            return;
+        };
+        let target_path = doc.path.clone();
+        let meta = doc.meta;
+
+        if !target_path.is_file() {
+            let msg = format!(
+                "目标原文件已不存在或已被外部删除，无法更新勾选状态：\n\n路径：{}",
+                target_path.display()
+            );
+            show_message_box(self.hwnd, "保存勾选状态失败", &msg, MB_OK | MB_ICONERROR);
+            return;
+        }
+
+        let Some((new_text, new_checked)) = toggle_task_marker_at(&doc.text, marker_offset) else {
+            return;
+        };
+
+        match save_document_atomic(&target_path, &new_text, &meta) {
+            Ok(()) => {
+                self.doc_stamp = ConfigWatcher::probe_stamp(&target_path);
+                if let Some(cur) = &mut self.current_doc {
+                    cur.text = new_text;
+                }
+                if let Some(reader) = &mut self.reader {
+                    reader.set_task_checked(block_idx, new_checked);
+                }
+            }
+            Err(err) => {
+                let msg = format!(
+                    "无法保存任务勾选状态，原文件保持不变：\n\n路径：{}\n错误：{err}",
+                    target_path.display()
+                );
+                show_message_box(self.hwnd, "保存勾选状态失败", &msg, MB_OK | MB_ICONERROR);
+            }
         }
     }
 
@@ -959,7 +1070,11 @@ impl MainWindowState {
         if self.mode == AppMode::Editing {
             return;
         }
-        if self.reader.as_ref().is_some_and(ReaderView::has_error_banner) {
+        if self
+            .reader
+            .as_ref()
+            .is_some_and(ReaderView::has_error_banner)
+        {
             return;
         }
 
@@ -1367,12 +1482,8 @@ impl MainWindowState {
         }
         let w = (wr.right - wr.left).max(0) as u32;
         let h = (wr.bottom - wr.top).max(0) as u32;
-        let _ = save_window_geometry_if_valid(
-            &self.config_load_result,
-            &self.config_target_path,
-            w,
-            h,
-        );
+        let _ =
+            save_window_geometry_if_valid(&self.config_load_result, &self.config_target_path, w, h);
     }
 
     /// 使用 Direct2D 软件双缓冲零锯齿绘制融合式标题栏（Logo + 侧边栏胶囊 + 「打开 / 修改(保存)」微矢量图标胶囊按钮 + 文档标题 + 关于与系统控制按钮）。
@@ -1407,7 +1518,8 @@ impl MainWindowState {
             };
             if unsafe { dc_rt.BindDC(mem_dc, &bind_rc) }.is_ok() {
                 let rt: ID2D1RenderTarget = dc_rt.cast().unwrap();
-                let draw_ok = self.render_chrome_d2d(&factory, &dwrite, &rt, cw, tb_h, fb_h, chrome_bot);
+                let draw_ok =
+                    self.render_chrome_d2d(&factory, &dwrite, &rt, cw, tb_h, fb_h, chrome_bot);
                 if draw_ok.is_err() {
                     self.chrome_dc_rt = None;
                 }
@@ -1484,9 +1596,11 @@ impl MainWindowState {
             rt.SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_CLEARTYPE);
             rt.Clear(Some(&self.palette.toolbar_bg.to_d2d(1.0)));
 
-            let border_br = rt.CreateSolidColorBrush(&self.palette.toolbar_border.to_d2d(1.0), None)?;
+            let border_br =
+                rt.CreateSolidColorBrush(&self.palette.toolbar_border.to_d2d(1.0), None)?;
             let text_br = rt.CreateSolidColorBrush(&self.palette.text.to_d2d(1.0), None)?;
-            let heading_br = rt.CreateSolidColorBrush(&self.palette.heading_text.to_d2d(1.0), None)?;
+            let heading_br =
+                rt.CreateSolidColorBrush(&self.palette.heading_text.to_d2d(1.0), None)?;
             let muted_br = rt.CreateSolidColorBrush(&self.palette.muted_text.to_d2d(1.0), None)?;
 
             // 1. 标题栏与查找栏底部分隔细线
@@ -1513,27 +1627,41 @@ impl MainWindowState {
 
             // 通用胶囊配色（随明暗主题与自定义 palette 自动协调）
             let rest_fill = if self.palette.is_dark {
-                self.palette.toolbar_bg.blend(RgbColor::new(255, 255, 255), 0.055)
+                self.palette
+                    .toolbar_bg
+                    .blend(RgbColor::new(255, 255, 255), 0.055)
             } else {
-                self.palette.toolbar_bg.blend(RgbColor::new(255, 255, 255), 0.62)
+                self.palette
+                    .toolbar_bg
+                    .blend(RgbColor::new(255, 255, 255), 0.62)
             };
             let hover_fill = if self.palette.is_dark {
-                self.palette.toolbar_bg.blend(RgbColor::new(255, 255, 255), 0.125)
+                self.palette
+                    .toolbar_bg
+                    .blend(RgbColor::new(255, 255, 255), 0.125)
             } else {
-                self.palette.toolbar_bg.blend(RgbColor::new(255, 255, 255), 0.92)
+                self.palette
+                    .toolbar_bg
+                    .blend(RgbColor::new(255, 255, 255), 0.92)
             };
             let press_fill = if self.palette.is_dark {
-                self.palette.toolbar_bg.blend(RgbColor::new(255, 255, 255), 0.175)
+                self.palette
+                    .toolbar_bg
+                    .blend(RgbColor::new(255, 255, 255), 0.175)
             } else {
                 self.palette.toolbar_bg.blend(RgbColor::new(0, 0, 0), 0.045)
             };
             let ghost_hover = if self.palette.is_dark {
-                self.palette.toolbar_bg.blend(RgbColor::new(255, 255, 255), 0.10)
+                self.palette
+                    .toolbar_bg
+                    .blend(RgbColor::new(255, 255, 255), 0.10)
             } else {
                 self.palette.toolbar_bg.blend(RgbColor::new(0, 0, 0), 0.055)
             };
             let ghost_press = if self.palette.is_dark {
-                self.palette.toolbar_bg.blend(RgbColor::new(255, 255, 255), 0.16)
+                self.palette
+                    .toolbar_bg
+                    .blend(RgbColor::new(255, 255, 255), 0.16)
             } else {
                 self.palette.toolbar_bg.blend(RgbColor::new(0, 0, 0), 0.10)
             };
@@ -1591,8 +1719,14 @@ impl MainWindowState {
             // 分隔竖线（位于目录开关与 3 枚胶囊操作按钮之间）
             let vsep_x = (self.dip(74) as f32) + 0.5;
             rt.DrawLine(
-                Vector2 { X: vsep_x, Y: 12.0 * s },
-                Vector2 { X: vsep_x, Y: tb_h_f - 12.0 * s },
+                Vector2 {
+                    X: vsep_x,
+                    Y: 12.0 * s,
+                },
+                Vector2 {
+                    X: vsep_x,
+                    Y: tb_h_f - 12.0 * s,
+                },
                 &border_br,
                 1.0,
                 None,
@@ -1600,7 +1734,8 @@ impl MainWindowState {
 
             // 3. 圆角胶囊 + 细线微矢量图标操作按钮（阅读态：打开/修改；编辑态：打开/保存）
             let fmt_btn = Self::create_chrome_text_format(dwrite, 12.5 * s, false, false, false);
-            let fmt_btn_bold = Self::create_chrome_text_format(dwrite, 12.5 * s, true, false, false);
+            let fmt_btn_bold =
+                Self::create_chrome_text_format(dwrite, 12.5 * s, true, false, false);
             let is_editing = self.mode == AppMode::Editing;
             let primary_label = if is_editing { "保存" } else { "修改" };
             let capsule_buttons = [
@@ -1682,9 +1817,13 @@ impl MainWindowState {
                     }
                     TitleBtn::ModePrimary => {
                         if is_editing {
-                            self.draw_save_icon_d2d(factory, rt, icon_cx, icon_cy, &icon_br, stroke)?;
+                            self.draw_save_icon_d2d(
+                                factory, rt, icon_cx, icon_cy, &icon_br, stroke,
+                            )?;
                         } else {
-                            self.draw_edit_icon_d2d(factory, rt, icon_cx, icon_cy, &icon_br, stroke)?;
+                            self.draw_edit_icon_d2d(
+                                factory, rt, icon_cx, icon_cy, &icon_br, stroke,
+                            )?;
                         }
                     }
                     _ => {}
@@ -1783,7 +1922,8 @@ impl MainWindowState {
                 rt.CreateSolidColorBrush(&RgbColor::new(0xE8, 0x11, 0x23).to_d2d(1.0), None)?;
             let close_press_br =
                 rt.CreateSolidColorBrush(&RgbColor::new(0xC5, 0x0F, 0x1F).to_d2d(1.0), None)?;
-            let white_br = rt.CreateSolidColorBrush(&RgbColor::new(255, 255, 255).to_d2d(1.0), None)?;
+            let white_br =
+                rt.CreateSolidColorBrush(&RgbColor::new(255, 255, 255).to_d2d(1.0), None)?;
             let sys_hov_br = rt.CreateSolidColorBrush(&ghost_hover.to_d2d(1.0), None)?;
             let sys_prs_br = rt.CreateSolidColorBrush(&ghost_press.to_d2d(1.0), None)?;
             let is_maximized = IsZoomed(self.hwnd).as_bool();
@@ -1799,7 +1939,11 @@ impl MainWindowState {
 
                 if is_hov || is_prs {
                     let bg_br = if is_close {
-                        if is_prs { &close_press_br } else { &close_red_br }
+                        if is_prs {
+                            &close_press_br
+                        } else {
+                            &close_red_br
+                        }
                     } else if is_prs {
                         &sys_prs_br
                     } else {
@@ -1831,8 +1975,14 @@ impl MainWindowState {
                 match sys_btn {
                     TitleBtn::WinMin => {
                         rt.DrawLine(
-                            Vector2 { X: cx - half, Y: cy },
-                            Vector2 { X: cx + half, Y: cy },
+                            Vector2 {
+                                X: cx - half,
+                                Y: cy,
+                            },
+                            Vector2 {
+                                X: cx + half,
+                                Y: cy,
+                            },
                             icon_br,
                             sw,
                             stroke,
@@ -1896,15 +2046,27 @@ impl MainWindowState {
                     TitleBtn::WinClose => {
                         let xh = 4.6 * s;
                         rt.DrawLine(
-                            Vector2 { X: cx - xh, Y: cy - xh },
-                            Vector2 { X: cx + xh, Y: cy + xh },
+                            Vector2 {
+                                X: cx - xh,
+                                Y: cy - xh,
+                            },
+                            Vector2 {
+                                X: cx + xh,
+                                Y: cy + xh,
+                            },
                             icon_br,
                             sw,
                             stroke,
                         );
                         rt.DrawLine(
-                            Vector2 { X: cx + xh, Y: cy - xh },
-                            Vector2 { X: cx - xh, Y: cy + xh },
+                            Vector2 {
+                                X: cx + xh,
+                                Y: cy - xh,
+                            },
+                            Vector2 {
+                                X: cx - xh,
+                                Y: cy + xh,
+                            },
                             icon_br,
                             sw,
                             stroke,
@@ -1968,7 +2130,10 @@ impl MainWindowState {
             };
             rt.DrawRoundedRectangle(&outer, &br, sw, stroke);
             rt.DrawLine(
-                Vector2 { X: split_x, Y: top + 0.4 * s },
+                Vector2 {
+                    X: split_x,
+                    Y: top + 0.4 * s,
+                },
                 Vector2 {
                     X: split_x,
                     Y: bottom - 0.4 * s,
@@ -2062,8 +2227,14 @@ impl MainWindowState {
             let geom = factory.CreatePathGeometry()?;
             let sink = geom.Open()?;
             sink.BeginFigure(Vector2 { X: l, Y: t }, D2D1_FIGURE_BEGIN_HOLLOW);
-            sink.AddLine(Vector2 { X: cx - 1.3 * s, Y: t });
-            sink.AddLine(Vector2 { X: cx + 0.3 * s, Y: tab_b });
+            sink.AddLine(Vector2 {
+                X: cx - 1.3 * s,
+                Y: t,
+            });
+            sink.AddLine(Vector2 {
+                X: cx + 0.3 * s,
+                Y: tab_b,
+            });
             sink.AddLine(Vector2 { X: r, Y: tab_b });
             sink.AddLine(Vector2 { X: r, Y: b });
             sink.AddLine(Vector2 { X: l, Y: b });
@@ -2167,7 +2338,13 @@ impl MainWindowState {
             // 顶部卡槽
             let top_slot = factory.CreatePathGeometry()?;
             let s2 = top_slot.Open()?;
-            s2.BeginFigure(Vector2 { X: cx - 2.3 * s, Y: t }, D2D1_FIGURE_BEGIN_HOLLOW);
+            s2.BeginFigure(
+                Vector2 {
+                    X: cx - 2.3 * s,
+                    Y: t,
+                },
+                D2D1_FIGURE_BEGIN_HOLLOW,
+            );
             s2.AddLine(Vector2 {
                 X: cx - 2.3 * s,
                 Y: t + 3.0 * s,
@@ -2176,7 +2353,10 @@ impl MainWindowState {
                 X: cx + 1.8 * s,
                 Y: t + 3.0 * s,
             });
-            s2.AddLine(Vector2 { X: cx + 1.8 * s, Y: t });
+            s2.AddLine(Vector2 {
+                X: cx + 1.8 * s,
+                Y: t,
+            });
             s2.EndFigure(D2D1_FIGURE_END_OPEN);
             s2.Close()?;
             rt.DrawGeometry(&top_slot, br, sw, stroke);
@@ -2184,7 +2364,13 @@ impl MainWindowState {
             // 底部标签条
             let bot_slot = factory.CreatePathGeometry()?;
             let s3 = bot_slot.Open()?;
-            s3.BeginFigure(Vector2 { X: cx - 2.6 * s, Y: b }, D2D1_FIGURE_BEGIN_HOLLOW);
+            s3.BeginFigure(
+                Vector2 {
+                    X: cx - 2.6 * s,
+                    Y: b,
+                },
+                D2D1_FIGURE_BEGIN_HOLLOW,
+            );
             s3.AddLine(Vector2 {
                 X: cx - 2.6 * s,
                 Y: cy + 1.1 * s,
@@ -2193,7 +2379,10 @@ impl MainWindowState {
                 X: cx + 2.6 * s,
                 Y: cy + 1.1 * s,
             });
-            s3.AddLine(Vector2 { X: cx + 2.6 * s, Y: b });
+            s3.AddLine(Vector2 {
+                X: cx + 2.6 * s,
+                Y: b,
+            });
             s3.EndFigure(D2D1_FIGURE_END_OPEN);
             s3.Close()?;
             rt.DrawGeometry(&bot_slot, br, sw, stroke);
@@ -2600,7 +2789,9 @@ fn show_open_file_dialog(parent: HWND) -> Option<PathBuf> {
             .iter()
             .position(|&c| c == 0)
             .unwrap_or(file_buf.len());
-        Some(PathBuf::from(std::ffi::OsString::from_wide(&file_buf[..end])))
+        Some(PathBuf::from(std::ffi::OsString::from_wide(
+            &file_buf[..end],
+        )))
     } else {
         None
     }
@@ -2638,7 +2829,9 @@ fn show_save_file_dialog(parent: HWND) -> Option<PathBuf> {
             .iter()
             .position(|&c| c == 0)
             .unwrap_or(file_buf.len());
-        Some(PathBuf::from(std::ffi::OsString::from_wide(&file_buf[..end])))
+        Some(PathBuf::from(std::ffi::OsString::from_wide(
+            &file_buf[..end],
+        )))
     } else {
         None
     }
@@ -2804,6 +2997,10 @@ unsafe extern "system" fn main_wnd_proc(
             state.invalidate_titlebar();
             LRESULT(0)
         }
+        WM_EXITSIZEMOVE => {
+            state.fit_snapped_window_to_page_width();
+            LRESULT(0)
+        }
         WM_DPICHANGED => {
             let suggested = unsafe { &*(lparam.0 as *const RECT) };
             unsafe {
@@ -2848,7 +3045,9 @@ unsafe extern "system" fn main_wnd_proc(
             let code = ((wparam.0 >> 16) & 0xFFFF) as u32;
             match (ctrl_id, code) {
                 (crate::ui::IDC_EDITOR, EN_CHANGE) => {
-                    if !state.suppress_change_event && state.mode == AppMode::Editing && !state.dirty
+                    if !state.suppress_change_event
+                        && state.mode == AppMode::Editing
+                        && !state.dirty
                     {
                         state.dirty = true;
                         state.update_window_title();
@@ -2924,6 +3123,12 @@ unsafe extern "system" fn main_wnd_proc(
         }
         WM_APP_READER_SCROLLED => {
             state.sync_sidebar_active_heading();
+            LRESULT(0)
+        }
+        WM_APP_READER_TASK_TOGGLE => {
+            let block_idx = wparam.0;
+            let marker_offset = lparam.0.max(0) as usize;
+            state.toggle_reader_task_checkbox(block_idx, marker_offset);
             LRESULT(0)
         }
         WM_MOUSEWHEEL => {

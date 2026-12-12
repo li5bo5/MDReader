@@ -13,15 +13,15 @@ use std::sync::OnceLock;
 
 use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, POINTL, RECT, WPARAM};
 use windows::Win32::System::LibraryLoader::LoadLibraryW;
-use windows::Win32::UI::Controls::{
-    EM_CHARFROMPOS, EM_EMPTYUNDOBUFFER, EM_GETFIRSTVISIBLELINE, EM_LINESCROLL, EM_REPLACESEL,
-    EM_SETMODIFY, EM_SETRECT, EM_SETSEL,
-};
 use windows::Win32::UI::Controls::RichEdit::{
     CFM_COLOR, CFM_FACE, CFM_SIZE, CHARFORMAT2W, EM_EXLIMITTEXT, EM_EXLINEFROMCHAR, EM_GETTEXTEX,
     EM_SETBKGNDCOLOR, EM_SETCHARFORMAT, EM_SETEVENTMASK, EM_SETPARAFORMAT, EM_SETTARGETDEVICE,
     EM_SETTEXTMODE, ENM_CHANGE, GETTEXTEX, GT_DEFAULT, PARAFORMAT2, PFM_LINESPACING, PFM_TABSTOPS,
     SCF_ALL, SCF_DEFAULT, TM_MULTICODEPAGE, TM_MULTILEVELUNDO, TM_PLAINTEXT,
+};
+use windows::Win32::UI::Controls::{
+    EM_CHARFROMPOS, EM_EMPTYUNDOBUFFER, EM_GETFIRSTVISIBLELINE, EM_LINESCROLL, EM_REPLACESEL,
+    EM_SETMODIFY, EM_SETRECT, EM_SETSEL,
 };
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::Input::KeyboardAndMouse::SetFocus;
@@ -86,7 +86,12 @@ impl EditorView {
 
         unsafe {
             // 突破 32KB/64KB 默认长度上限，允许编辑多 MB Markdown 文档
-            SendMessageW(hwnd, EM_EXLIMITTEXT, Some(WPARAM(0)), Some(LPARAM(0x0100_0000)));
+            SendMessageW(
+                hwnd,
+                EM_EXLIMITTEXT,
+                Some(WPARAM(0)),
+                Some(LPARAM(0x0100_0000)),
+            );
             // 启用纯文本 + 多级撤销模式
             let mode = (TM_PLAINTEXT.0 | TM_MULTILEVELUNDO.0 | TM_MULTICODEPAGE.0) as usize;
             SendMessageW(hwnd, EM_SETTEXTMODE, Some(WPARAM(mode)), Some(LPARAM(0)));
@@ -129,7 +134,14 @@ impl EditorView {
         self.last_width_px = w.max(1);
         self.last_height_px = h.max(1);
         unsafe {
-            let _ = MoveWindow(self.hwnd, x, y, self.last_width_px, self.last_height_px, true);
+            let _ = MoveWindow(
+                self.hwnd,
+                x,
+                y,
+                self.last_width_px,
+                self.last_height_px,
+                true,
+            );
         }
         self.update_centered_rect();
     }
@@ -179,7 +191,12 @@ impl EditorView {
         let mono = primary_font_family(&self.config.mono_font_family, "Microsoft YaHei UI");
         let chosen_face = if matches!(
             mono.to_ascii_lowercase().as_str(),
-            "cascadia code" | "cascadia mono" | "consolas" | "courier new" | "fira code" | "jetbrains mono"
+            "cascadia code"
+                | "cascadia mono"
+                | "consolas"
+                | "courier new"
+                | "fira code"
+                | "jetbrains mono"
         ) {
             primary_font_family(&self.config.font_family, "Microsoft YaHei UI")
         } else {
@@ -272,7 +289,12 @@ impl EditorView {
         unsafe {
             let _ = SetWindowTextW(self.hwnd, PCWSTR(wide.as_ptr()));
             SendMessageW(self.hwnd, EM_SETMODIFY, Some(WPARAM(0)), Some(LPARAM(0)));
-            SendMessageW(self.hwnd, EM_EMPTYUNDOBUFFER, Some(WPARAM(0)), Some(LPARAM(0)));
+            SendMessageW(
+                self.hwnd,
+                EM_EMPTYUNDOBUFFER,
+                Some(WPARAM(0)),
+                Some(LPARAM(0)),
+            );
         }
         self.apply_text_formatting();
         self.update_centered_rect();
@@ -424,8 +446,13 @@ impl EditorView {
                 Some(LPARAM(char_pos as isize)),
             )
             .0;
-            let first_visible =
-                SendMessageW(self.hwnd, EM_GETFIRSTVISIBLELINE, Some(WPARAM(0)), Some(LPARAM(0))).0;
+            let first_visible = SendMessageW(
+                self.hwnd,
+                EM_GETFIRSTVISIBLELINE,
+                Some(WPARAM(0)),
+                Some(LPARAM(0)),
+            )
+            .0;
             let delta = target_display_line - first_visible;
             if delta != 0 {
                 SendMessageW(

@@ -18,8 +18,7 @@ use windows::Win32::UI::Accessibility::{
 };
 use windows::core::{BSTR, HRESULT, IUnknown, Interface, Result, implement, s, w};
 
-type UiaHostProviderFromHwndFn =
-    unsafe extern "system" fn(HWND, *mut *mut c_void) -> HRESULT;
+type UiaHostProviderFromHwndFn = unsafe extern "system" fn(HWND, *mut *mut c_void) -> HRESULT;
 type UiaReturnRawElementProviderFn =
     unsafe extern "system" fn(HWND, WPARAM, LPARAM, *mut c_void) -> LRESULT;
 

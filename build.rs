@@ -56,6 +56,7 @@ fn find_rc_exe() -> PathBuf {
 fn main() {
     println!("cargo:rerun-if-changed=assets/mdreader.manifest");
     println!("cargo:rerun-if-changed=assets/mdreader.ico");
+    println!("cargo:rerun-if-changed=assets/md_file.ico");
 
     if std::env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc") {
         let manifest_path = Path::new("assets/mdreader.manifest")
@@ -70,12 +71,21 @@ fn main() {
             .expect("缺少 assets/mdreader.ico");
         let clean_ico = clean_unc_prefix(&ico_path).replace('\\', r"\\");
 
+        let doc_ico_path = Path::new("assets/md_file.ico")
+            .canonicalize()
+            .expect("缺少 assets/md_file.ico");
+        let clean_doc_ico = clean_unc_prefix(&doc_ico_path).replace('\\', r"\\");
+
         let out_dir = PathBuf::from(std::env::var_os("OUT_DIR").expect("缺少 OUT_DIR"));
         let rc_file = out_dir.join("mdreader_icon.rc");
         let res_file = out_dir.join("mdreader_icon.res");
 
-        std::fs::write(&rc_file, format!("1 ICON \"{clean_ico}\"\r\n"))
-            .expect("写入 mdreader_icon.rc 失败");
+        // 1 ICON (索引 0) 为 MDReader 软件本体图标；2 ICON (索引 1) 为 .md/.markdown 文件专属图标
+        std::fs::write(
+            &rc_file,
+            format!("1 ICON \"{clean_ico}\"\r\n2 ICON \"{clean_doc_ico}\"\r\n"),
+        )
+        .expect("写入 mdreader_icon.rc 失败");
 
         let rc_exe = find_rc_exe();
         let status = Command::new(&rc_exe)
@@ -85,7 +95,10 @@ fn main() {
             .arg(&rc_file)
             .status()
             .unwrap_or_else(|e| panic!("执行 {} 失败: {e}", rc_exe.display()));
-        assert!(status.success(), "rc.exe 编译图标资源失败，退出码: {status}");
+        assert!(
+            status.success(),
+            "rc.exe 编译图标资源失败，退出码: {status}"
+        );
 
         let clean_res = clean_unc_prefix(&res_file);
         println!("cargo:rustc-link-arg-bin=MDReader={clean_res}");

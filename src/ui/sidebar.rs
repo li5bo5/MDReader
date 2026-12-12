@@ -12,10 +12,10 @@ use windows::Win32::Graphics::Direct2D::Common::{
 use windows::Win32::Graphics::Direct2D::{
     D2D1_ANTIALIAS_MODE_ALIASED, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE, D2D1_CAP_STYLE_ROUND,
     D2D1_DRAW_TEXT_OPTIONS_CLIP, D2D1_FACTORY_TYPE_SINGLE_THREADED, D2D1_LINE_JOIN_ROUND,
-    D2D1_RENDER_TARGET_PROPERTIES, D2D1_RENDER_TARGET_TYPE_SOFTWARE,
-    D2D1_RENDER_TARGET_USAGE_NONE, D2D1_ROUNDED_RECT, D2D1_STROKE_STYLE_PROPERTIES,
-    D2D1_TEXT_ANTIALIAS_MODE_CLEARTYPE, D2D1CreateFactory, ID2D1DCRenderTarget, ID2D1Factory,
-    ID2D1RenderTarget, ID2D1SolidColorBrush, ID2D1StrokeStyle,
+    D2D1_RENDER_TARGET_PROPERTIES, D2D1_RENDER_TARGET_TYPE_SOFTWARE, D2D1_RENDER_TARGET_USAGE_NONE,
+    D2D1_ROUNDED_RECT, D2D1_STROKE_STYLE_PROPERTIES, D2D1_TEXT_ANTIALIAS_MODE_CLEARTYPE,
+    D2D1CreateFactory, ID2D1DCRenderTarget, ID2D1Factory, ID2D1RenderTarget, ID2D1SolidColorBrush,
+    ID2D1StrokeStyle,
 };
 use windows::Win32::Graphics::DirectWrite::{
     DWRITE_FACTORY_TYPE_SHARED, DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_NORMAL,
@@ -26,9 +26,9 @@ use windows::Win32::Graphics::DirectWrite::{
 };
 use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM;
 use windows::Win32::Graphics::Gdi::{
-    BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BeginPaint, BitBlt, CreateCompatibleDC,
-    CreateDIBSection, CreateSolidBrush, DIB_RGB_COLORS, DeleteDC, DeleteObject, EndPaint, FillRect,
-    HBITMAP, HDC, HGDIOBJ, InvalidateRect, PAINTSTRUCT, SRCCOPY, ScreenToClient, SelectObject,
+    BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BeginPaint, BitBlt, CreateCompatibleDC, CreateDIBSection,
+    CreateSolidBrush, DIB_RGB_COLORS, DeleteDC, DeleteObject, EndPaint, FillRect, HBITMAP, HDC,
+    HGDIOBJ, InvalidateRect, PAINTSTRUCT, SRCCOPY, ScreenToClient, SelectObject,
 };
 use windows::Win32::UI::Controls::WM_MOUSELEAVE;
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
@@ -769,9 +769,11 @@ impl SidebarState {
             rt.SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_CLEARTYPE);
             rt.Clear(Some(&bg_color.to_d2d(1.0)));
 
-            let border_br = rt.CreateSolidColorBrush(&self.palette.toolbar_border.to_d2d(1.0), None)?;
+            let border_br =
+                rt.CreateSolidColorBrush(&self.palette.toolbar_border.to_d2d(1.0), None)?;
             let text_br = rt.CreateSolidColorBrush(&self.palette.text.to_d2d(1.0), None)?;
-            let heading_br = rt.CreateSolidColorBrush(&self.palette.heading_text.to_d2d(1.0), None)?;
+            let heading_br =
+                rt.CreateSolidColorBrush(&self.palette.heading_text.to_d2d(1.0), None)?;
             let muted_br = rt.CreateSolidColorBrush(&self.palette.muted_text.to_d2d(1.0), None)?;
             let accent_br = rt.CreateSolidColorBrush(&self.palette.link.to_d2d(1.0), None)?;
             let error_br = rt.CreateSolidColorBrush(&self.palette.error_text.to_d2d(1.0), None)?;
@@ -819,7 +821,17 @@ impl SidebarState {
                 } else {
                     fmt_tab_normal.as_ref()
                 } {
-                    Self::draw_text(dwrite, rt, fmt, label, left, 0.0, right - left, tab_h_f - 2.0, br);
+                    Self::draw_text(
+                        dwrite,
+                        rt,
+                        fmt,
+                        label,
+                        left,
+                        0.0,
+                        right - left,
+                        tab_h_f - 2.0,
+                        br,
+                    );
                 }
                 if is_active {
                     let ind_w = 36.0 * s;
@@ -923,7 +935,10 @@ impl SidebarState {
                             radiusX: radius,
                             radiusY: radius,
                         };
-                        rt.FillRoundedRectangle(&rr, if is_active { &active_br } else { &hover_br });
+                        rt.FillRoundedRectangle(
+                            &rr,
+                            if is_active { &active_br } else { &hover_br },
+                        );
                     }
 
                     if is_active {
@@ -943,8 +958,8 @@ impl SidebarState {
                     match self.tab {
                         SidebarTab::Outline => {
                             let item = &self.outline[idx];
-                            let indent = (item.level.saturating_sub(1).min(5) as f32) * 11.0 * s
-                                + 16.0 * s;
+                            let indent =
+                                (item.level.saturating_sub(1).min(5) as f32) * 11.0 * s + 16.0 * s;
                             let use_bold = item.level <= 2 || is_active;
                             let br = if is_active {
                                 &accent_br
@@ -1013,7 +1028,11 @@ impl SidebarState {
                             // 鼠标移入条目右侧小热区时，在文字正上方（Z 轴覆盖层）浮现带底色遮罩的删除按钮
                             if is_delete_hov {
                                 let (_, btn_rc) = self.history_delete_rects(idx, cw);
-                                let row_surface = if is_active { active_bg_color } else { hover_color };
+                                let row_surface = if is_active {
+                                    active_bg_color
+                                } else {
+                                    hover_color
+                                };
 
                                 // 1) 不透明底色遮罩垫片，干净覆盖按钮底下的尾部文字
                                 let mask_br =
@@ -1092,8 +1111,7 @@ impl SidebarState {
                 let list_h = (list_bottom - tab_h).max(1);
                 let total_h = self.content_height_px();
                 if total_h > list_h {
-                    let thumb_h = ((list_h as f32 / total_h as f32) * list_h as f32)
-                        .max(24.0 * s);
+                    let thumb_h = ((list_h as f32 / total_h as f32) * list_h as f32).max(24.0 * s);
                     let max_scroll = (total_h - list_h).max(1) as f32;
                     let thumb_y = tab_h_f
                         + (self.scroll_y_px as f32 / max_scroll)
@@ -1146,7 +1164,9 @@ impl SidebarState {
                             self.palette.error_text,
                             if self.palette.is_dark { 0.22 } else { 0.11 },
                         ),
-                        self.palette.toolbar_border.blend(self.palette.error_text, 0.55),
+                        self.palette
+                            .toolbar_border
+                            .blend(self.palette.error_text, 0.55),
                         self.palette.error_text,
                         1.0,
                     )
@@ -1156,7 +1176,12 @@ impl SidebarState {
                     } else {
                         bg_color.blend(RgbColor::new(255, 255, 255), 0.58)
                     };
-                    (rest_bg, self.palette.toolbar_border, self.palette.muted_text, 1.0)
+                    (
+                        rest_bg,
+                        self.palette.toolbar_border,
+                        self.palette.muted_text,
+                        1.0,
+                    )
                 };
 
                 let fill_br = rt.CreateSolidColorBrush(&fill_c.to_d2d(1.0), None)?;
@@ -1216,7 +1241,10 @@ fn format_history_subtitle(entry: &HistoryEntry, now_secs: u64) -> String {
 
     let parent_name = Path::new(&entry.path)
         .parent()
-        .and_then(|p| p.file_name().or_else(|| p.as_os_str().is_empty().then_some(p.as_os_str())))
+        .and_then(|p| {
+            p.file_name()
+                .or_else(|| p.as_os_str().is_empty().then_some(p.as_os_str()))
+        })
         .and_then(|s| s.to_str())
         .unwrap_or("");
 
