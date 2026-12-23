@@ -182,7 +182,46 @@ struct BlockMetric {
     text_x: f32,
     text_y: f32,
     text_w: f32,
+    text_h: f32,
     utf16_len: u32,
+}
+
+/// 垂直方向命中分类（供文本块与表格块统一精确边界定位）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum VerticalHitTarget {
+    /// 命中某个可选择块起始位置（鼠标位于该块文字顶边上方或两块之间的空白缝隙）。
+    BlockStart(usize),
+    /// 命中某个可选择块末尾位置（鼠标位于该块文字底边下方，含块底部内边距与文档底部留白）。
+    BlockEnd(usize),
+    /// 命中某个可选择块的有效内容行区，需按 `(x_dip, doc_y)` 做字符级命中测试。
+    Inside(usize),
+}
+
+/// 在按垂直顺序排列的可选择块中，确定 `doc_y` 的精确垂直归属。
+///
+/// `selectable` 每项为 `(block_index, y_top, height, text_y, text_h)`。
+fn classify_vertical_hit<I>(selectable: I, doc_y: f32) -> Option<VerticalHitTarget>
+where
+    I: IntoIterator<Item = (usize, f32, f32, f32, f32)>,
+{
+    let mut last_idx = None;
+    for (idx, y_top, height, text_y, text_h) in selectable {
+        last_idx = Some(idx);
+        let block_bot = y_top + height;
+        if doc_y < y_top {
+            return Some(VerticalHitTarget::BlockStart(idx));
+        }
+        if doc_y <= block_bot {
+            if doc_y < text_y {
+                return Some(VerticalHitTarget::BlockStart(idx));
+            }
+            if doc_y > text_y + text_h {
+                return Some(VerticalHitTarget::BlockEnd(idx));
+            }
+            return Some(VerticalHitTarget::Inside(idx));
+        }
+    }
+    last_idx.map(VerticalHitTarget::BlockEnd)
 }
 
 /// 表格列宽与行高预计算缓存。
@@ -589,6 +628,7 @@ impl ReaderView {
         s.clamp_scroll();
         if (s.scroll_y - old).abs() > 0.1 {
             s.invalidate();
+            s.notify_parent_scrolled();
         }
     }
 
@@ -610,6 +650,7 @@ impl ReaderView {
         let s = self.state_mut();
         s.scroll_y = 0.0;
         s.invalidate();
+        s.notify_parent_scrolled();
     }
 
     pub fn scroll_to_bottom(&mut self) {
@@ -617,6 +658,7 @@ impl ReaderView {
         s.rebuild_layout_metrics_if_needed();
         s.scroll_y = (s.content_total_h - s.client_h).max(0.0);
         s.invalidate();
+        s.notify_parent_scrolled();
     }
 
     /// 接收外部转发的鼠标左键按下/移动/抬起（用于无前景测试中消息直接投递到主窗口场景）。
@@ -715,11 +757,13 @@ impl ReaderView {
         if line == 0 || s.metrics.is_empty() || s.doc.blocks.is_empty() {
             s.scroll_y = 0.0;
             s.invalidate();
+            s.notify_parent_scrolled();
             return;
         }
         if line >= s.doc.total_lines.saturating_sub(1) {
             s.scroll_y = (s.content_total_h - s.client_h).max(0.0);
             s.invalidate();
+            s.notify_parent_scrolled();
             return;
         }
 
@@ -740,6 +784,7 @@ impl ReaderView {
         s.scroll_y = (m.y_top + m.height * frac - 16.0).max(0.0);
         s.clamp_scroll();
         s.invalidate();
+        s.notify_parent_scrolled();
     }
 
     /// 精确滚动到指定块索引顶部（供左侧大纲目录点击跳转使用）。
@@ -750,6 +795,7 @@ impl ReaderView {
             s.scroll_y = (m.y_top - 16.0).max(0.0);
             s.clamp_scroll();
             s.invalidate();
+            s.notify_parent_scrolled();
         }
     }
 
@@ -1053,6 +1099,7 @@ impl ReaderViewState {
                         text_x: left,
                         text_y: y_top,
                         text_w: content_w,
+                        text_h: height,
                         utf16_len: 0,
                     });
                     cursor_y = y_top + height + 12.0;
@@ -1066,6 +1113,7 @@ impl ReaderViewState {
                         text_x: left,
                         text_y: y_top,
                         text_w: content_w,
+                        text_h: img_h,
                         utf16_len: alt.encode_utf16().count() as u32,
                     });
                     cursor_y = y_top + img_h + 16.0;
@@ -1080,6 +1128,7 @@ impl ReaderViewState {
                         text_x: left,
                         text_y: y_top,
                         text_w: content_w,
+                        text_h: total_h,
                         utf16_len: 0,
                     });
                     cursor_y = y_top + total_h + 16.0;
@@ -1175,6 +1224,7 @@ impl ReaderViewState {
                         text_x,
                         text_y: y_top + inner_top,
                         text_w,
+                        text_h,
                         utf16_len,
                     });
                     cursor_y = y_top + height + bot_m;
@@ -1239,7 +1289,7 @@ impl ReaderViewState {
                 let align = table_align_to_dwrite(
                     alignments.get(c_idx).copied().unwrap_or(TableAlign::None),
                 );
-                let inner_w = (col_widths[c_idx] - cell_pad_x * 2.0).max(24.0);
+                let inner_w = (col_widths[c_idx] - cell_pad_x * 2.0).max(20.0);
                 if let Ok((layout, _)) = self.build_spans_layout(
                     cell_spans,
                     self.body_font_name(),
@@ -2305,6 +2355,48 @@ impl ReaderViewState {
                     let tx = col_x + cell_pad_x;
                     let ty = row_y + cell_pad_y;
 
+                    // 1) 行内代码胶囊底色（先于查找与选区高亮绘制，避免遮挡选中反馈）
+                    for sp in &flat.ranges {
+                        if sp.code && sp.len > 0 {
+                            draw_text_range_rects(
+                                rt,
+                                &layout,
+                                tx,
+                                ty,
+                                sp.start,
+                                sp.len,
+                                &brushes.code_bg,
+                                Some(&brushes.code_border),
+                                0.5,
+                                3.0,
+                            );
+                        }
+                    }
+
+                    // 2) 表格单元格查找命中高亮
+                    for (mi, m) in self.find_matches.iter().enumerate() {
+                        if m.block == block_idx && m.cell_idx == Some((r_idx, c_idx)) {
+                            let br = if Some(mi) == active_match_idx {
+                                &brushes.find_active
+                            } else {
+                                &brushes.find_match
+                            };
+                            draw_text_range_rects(
+                                rt,
+                                &layout,
+                                tx,
+                                ty,
+                                m.utf16_start,
+                                m.utf16_len,
+                                br,
+                                None,
+                                0.5,
+                                2.0,
+                            );
+                        }
+                    }
+
+                    // 3) 单元格划词选区高亮
                     if let (Some(a), Some(b)) = (sel_start, sel_end) {
                         let cell_start = DocPos {
                             block: block_idx,
@@ -2341,47 +2433,6 @@ impl ReaderViewState {
                                 None,
                                 0.0,
                                 1.5,
-                            );
-                        }
-                    }
-
-                    // 行内代码胶囊底色
-                    for sp in &flat.ranges {
-                        if sp.code && sp.len > 0 {
-                            draw_text_range_rects(
-                                rt,
-                                &layout,
-                                tx,
-                                ty,
-                                sp.start,
-                                sp.len,
-                                &brushes.code_bg,
-                                Some(&brushes.code_border),
-                                0.5,
-                                3.0,
-                            );
-                        }
-                    }
-
-                    // 表格单元格查找命中高亮
-                    for (mi, m) in self.find_matches.iter().enumerate() {
-                        if m.block == block_idx && m.cell_idx == Some((r_idx, c_idx)) {
-                            let br = if Some(mi) == active_match_idx {
-                                &brushes.find_active
-                            } else {
-                                &brushes.find_match
-                            };
-                            draw_text_range_rects(
-                                rt,
-                                &layout,
-                                tx,
-                                ty,
-                                m.utf16_start,
-                                m.utf16_len,
-                                br,
-                                None,
-                                0.5,
-                                2.0,
                             );
                         }
                     }
@@ -2568,6 +2619,156 @@ impl ReaderViewState {
         }
     }
 
+    /// 返回指定可选择块的起始逻辑位置。
+    fn block_start_pos(&self, idx: usize) -> Option<DocPos> {
+        let block = self.doc.blocks.get(idx)?;
+        match &block.kind {
+            BlockKind::Table { rows, .. } => {
+                let col_count = self.table_metrics.get(&idx).map_or(0, |t| t.col_widths.len());
+                if rows.is_empty() || col_count == 0 {
+                    return None;
+                }
+                Some(DocPos {
+                    block: idx,
+                    cell_idx: Some((0, 0)),
+                    utf16_offset: 0,
+                })
+            }
+            BlockKind::ThematicBreak | BlockKind::Image { .. } => None,
+            _ => Some(DocPos {
+                block: idx,
+                cell_idx: None,
+                utf16_offset: 0,
+            }),
+        }
+    }
+
+    /// 返回指定可选择块的末尾逻辑位置。
+    fn block_end_pos(&self, idx: usize) -> Option<DocPos> {
+        let block = self.doc.blocks.get(idx)?;
+        match &block.kind {
+            BlockKind::Table { rows, .. } => {
+                let col_count = self.table_metrics.get(&idx).map_or(0, |t| t.col_widths.len());
+                if rows.is_empty() || col_count == 0 {
+                    return None;
+                }
+                let last_row = rows.len() - 1;
+                let last_col = col_count - 1;
+                let last_len = rows[last_row]
+                    .get(last_col)
+                    .map_or(0, |cell| flatten_spans(cell, false).utf16_len);
+                Some(DocPos {
+                    block: idx,
+                    cell_idx: Some((last_row, last_col)),
+                    utf16_offset: last_len,
+                })
+            }
+            BlockKind::ThematicBreak | BlockKind::Image { .. } => None,
+            _ => {
+                let metric = self.metrics.get(idx)?;
+                Some(DocPos {
+                    block: idx,
+                    cell_idx: None,
+                    utf16_offset: metric.utf16_len,
+                })
+            }
+        }
+    }
+
+    /// 在指定表格块内按 `(x_dip, doc_y)` 执行单元格字符级命中测试。
+    fn hit_test_table_inside(&self, idx: usize, x_dip: f32, doc_y: f32) -> Option<DocPos> {
+        let BlockKind::Table {
+            alignments, rows, ..
+        } = &self.doc.blocks.get(idx)?.kind
+        else {
+            return None;
+        };
+        let metric = self.metrics.get(idx)?;
+        let tm = self.table_metrics.get(&idx)?;
+        if rows.is_empty() || tm.col_widths.is_empty() {
+            return None;
+        }
+
+        let mut row_y = metric.y_top;
+        let mut chosen_row = rows.len() - 1;
+        let mut chosen_row_y = row_y;
+        for r_idx in 0..rows.len() {
+            let rh = tm.row_heights.get(r_idx).copied().unwrap_or(32.0);
+            if doc_y <= row_y + rh || r_idx + 1 == rows.len() {
+                chosen_row = r_idx;
+                chosen_row_y = row_y;
+                break;
+            }
+            row_y += rh;
+        }
+
+        let mut col_x = tm.table_x;
+        let mut chosen_col = tm.col_widths.len() - 1;
+        let mut chosen_col_x = col_x;
+        let mut chosen_cw = tm.col_widths[chosen_col];
+        for (c_idx, &cw) in tm.col_widths.iter().enumerate() {
+            if x_dip <= col_x + cw || c_idx + 1 == tm.col_widths.len() {
+                chosen_col = c_idx;
+                chosen_col_x = col_x;
+                chosen_cw = cw;
+                break;
+            }
+            col_x += cw;
+        }
+
+        let spans = rows[chosen_row]
+            .get(chosen_col)
+            .map(Vec::as_slice)
+            .unwrap_or(&[]);
+        let flat = flatten_spans(spans, false);
+        let weight = if chosen_row == 0 {
+            DWRITE_FONT_WEIGHT_SEMI_BOLD
+        } else {
+            DWRITE_FONT_WEIGHT_NORMAL
+        };
+        let align = table_align_to_dwrite(
+            alignments.get(chosen_col).copied().unwrap_or(TableAlign::None),
+        );
+        let inner_w = (chosen_cw - 20.0).max(20.0);
+        if let Ok((layout, _)) = self.build_spans_layout(
+            spans,
+            self.body_font_name(),
+            (self.config.font_size * 0.92).max(12.0),
+            weight,
+            1.45,
+            inner_w,
+            align,
+            false,
+        ) {
+            let mut trailing = windows::core::BOOL(0);
+            let mut inside = windows::core::BOOL(0);
+            let mut hit = DWRITE_HIT_TEST_METRICS::default();
+            let _ = unsafe {
+                layout.HitTestPoint(
+                    x_dip - chosen_col_x - 10.0,
+                    (doc_y - chosen_row_y - 8.0).max(0.0),
+                    &mut trailing,
+                    &mut inside,
+                    &mut hit,
+                )
+            };
+            let mut offset = hit.textPosition;
+            if trailing.as_bool() {
+                offset = offset.saturating_add(hit.length);
+            }
+            return Some(DocPos {
+                block: idx,
+                cell_idx: Some((chosen_row, chosen_col)),
+                utf16_offset: offset.min(flat.utf16_len),
+            });
+        }
+        Some(DocPos {
+            block: idx,
+            cell_idx: Some((chosen_row, chosen_col)),
+            utf16_offset: 0,
+        })
+    }
+
     /// 命中测试文档坐标 `(x_dip, doc_y_dip)`，返回逻辑位置 `(DocPos, Option<link_url>)`。
     fn hit_test_doc(&mut self, x_dip: f32, doc_y: f32) -> (Option<DocPos>, Option<String>) {
         self.rebuild_layout_metrics_if_needed();
@@ -2575,116 +2776,38 @@ impl ReaderViewState {
             return (None, None);
         }
 
-        // 表格单元格有独立的 DirectWrite 布局，按单元格与文字偏移定位选区。
-        for (i, block) in self.doc.blocks.iter().enumerate() {
-            let BlockKind::Table {
-                alignments, rows, ..
-            } = &block.kind
-            else {
-                continue;
-            };
-            let Some(metric) = self.metrics.get(i) else {
-                continue;
-            };
-            let Some(tm) = self.table_metrics.get(&i) else {
-                continue;
-            };
-            if doc_y < metric.y_top || doc_y > metric.y_top + metric.height {
-                continue;
-            }
-
-            let mut row_y = metric.y_top;
-            for (r_idx, row) in rows.iter().enumerate() {
-                let rh = tm.row_heights.get(r_idx).copied().unwrap_or(32.0);
-                if doc_y <= row_y + rh {
-                    let mut col_x = tm.table_x;
-                    for (c_idx, &cw) in tm.col_widths.iter().enumerate() {
-                        if x_dip <= col_x + cw || c_idx + 1 == tm.col_widths.len() {
-                            let spans = row.get(c_idx).map(Vec::as_slice).unwrap_or(&[]);
-                            let flat = flatten_spans(spans, false);
-                            let weight = if r_idx == 0 {
-                                DWRITE_FONT_WEIGHT_SEMI_BOLD
-                            } else {
-                                DWRITE_FONT_WEIGHT_NORMAL
-                            };
-                            let align = table_align_to_dwrite(
-                                alignments.get(c_idx).copied().unwrap_or(TableAlign::None),
-                            );
-                            let inner_w = (cw - 20.0).max(20.0);
-                            if let Ok((layout, _)) = self.build_spans_layout(
-                                spans,
-                                self.body_font_name(),
-                                (self.config.font_size * 0.92).max(12.0),
-                                weight,
-                                1.45,
-                                inner_w,
-                                align,
-                                false,
-                            ) {
-                                let mut trailing = windows::core::BOOL(0);
-                                let mut inside = windows::core::BOOL(0);
-                                let mut hit = DWRITE_HIT_TEST_METRICS::default();
-                                let _ = unsafe {
-                                    layout.HitTestPoint(
-                                        (x_dip - col_x - 10.0).max(0.0),
-                                        (doc_y - row_y - 8.0).max(0.0),
-                                        &mut trailing,
-                                        &mut inside,
-                                        &mut hit,
-                                    )
-                                };
-                                let mut offset = hit.textPosition;
-                                if trailing.as_bool() {
-                                    offset = offset.saturating_add(hit.length);
-                                }
-                                return (
-                                    Some(DocPos {
-                                        block: i,
-                                        cell_idx: Some((r_idx, c_idx)),
-                                        utf16_offset: offset.min(flat.utf16_len),
-                                    }),
-                                    None,
-                                );
-                            }
-                            return (
-                                Some(DocPos {
-                                    block: i,
-                                    cell_idx: Some((r_idx, c_idx)),
-                                    utf16_offset: 0,
-                                }),
-                                None,
-                            );
+        // 统一按垂直顺序遍历所有可选择块（含普通文本块与表格），确保块间空白、块内边距与首尾表格精确归位
+        let hit_target = classify_vertical_hit(
+            self.metrics.iter().enumerate().filter_map(|(i, m)| {
+                let block = self.doc.blocks.get(i)?;
+                match &block.kind {
+                    BlockKind::ThematicBreak | BlockKind::Image { .. } => None,
+                    BlockKind::Table { rows, .. } => {
+                        let col_count = self.table_metrics.get(&i).map_or(0, |t| t.col_widths.len());
+                        if rows.is_empty() || col_count == 0 {
+                            None
+                        } else {
+                            Some((i, m.y_top, m.height, m.text_y, m.text_h))
                         }
-                        col_x += cw;
                     }
+                    _ if m.utf16_len > 0 => Some((i, m.y_top, m.height, m.text_y, m.text_h)),
+                    _ => None,
                 }
-                row_y += rh;
-            }
-        }
+            }),
+            doc_y,
+        );
 
-        // 查找最接近的文本块
-        let mut target_idx = None;
-        for (i, m) in self.metrics.iter().enumerate() {
-            if matches!(
-                self.doc.blocks[i].kind,
-                BlockKind::ThematicBreak | BlockKind::Image { .. } | BlockKind::Table { .. }
-            ) {
-                continue;
-            }
-            if doc_y >= m.y_top && doc_y <= m.y_top + m.height {
-                target_idx = Some(i);
-                break;
-            }
-            if doc_y < m.y_top {
-                target_idx = Some(i);
-                break;
-            }
-            target_idx = Some(i);
-        }
-
-        let Some(idx) = target_idx else {
-            return (None, None);
+        let idx = match hit_target {
+            None => return (None, None),
+            Some(VerticalHitTarget::BlockStart(i)) => return (self.block_start_pos(i), None),
+            Some(VerticalHitTarget::BlockEnd(i)) => return (self.block_end_pos(i), None),
+            Some(VerticalHitTarget::Inside(i)) => i,
         };
+
+        if matches!(self.doc.blocks[idx].kind, BlockKind::Table { .. }) {
+            return (self.hit_test_table_inside(idx, x_dip, doc_y), None);
+        }
+
         let metric = self.metrics[idx].clone();
         let Some(entry) = self.get_or_build_block_layout(idx) else {
             return (None, None);
@@ -2692,8 +2815,8 @@ impl ReaderViewState {
         let layout = entry.layout.clone();
         let ranges = entry.ranges.clone();
 
-        let local_x = (x_dip - metric.text_x).max(0.0);
-        let local_y = (doc_y - metric.text_y).max(0.0);
+        let local_x = x_dip - metric.text_x;
+        let local_y = (doc_y - metric.text_y).clamp(0.0, (metric.text_h - 0.01).max(0.0));
 
         let mut is_trailing = windows::core::BOOL(0);
         let mut is_inside = windows::core::BOOL(0);
@@ -2723,7 +2846,7 @@ impl ReaderViewState {
             && x_dip >= metric.text_x
             && x_dip <= metric.text_x + metric.text_w
             && doc_y >= metric.text_y
-            && doc_y <= metric.y_top + metric.height
+            && doc_y <= metric.text_y + metric.text_h
         {
             ranges
                 .iter()
@@ -2796,7 +2919,7 @@ impl ReaderViewState {
                         } else {
                             b.utf16_offset.min(flat.utf16_len)
                         };
-                        if end < start {
+                        if end <= start {
                             continue;
                         }
                         let wide: Vec<u16> = flat.text.encode_utf16().collect();
@@ -3028,26 +3151,8 @@ impl ReaderViewState {
                 self.drag_moved = true;
             }
             let (pos, _) = self.hit_test_doc(x, doc_y);
-            if pos.is_some() {
+            if pos.is_some() && self.sel_focus != pos {
                 self.sel_focus = pos;
-                // 若起始点落在版心外侧空白且拖动距离明显但首尾恰好重叠，自动扩展选中覆盖块内文本
-                if self.drag_moved
-                    && let (Some(a), Some(b)) = (self.sel_anchor, self.sel_focus)
-                    && a == b
-                    && let Some(m) = self.metrics.get(a.block)
-                    && m.utf16_len > 0
-                {
-                    self.sel_anchor = Some(DocPos {
-                        block: a.block,
-                        cell_idx: None,
-                        utf16_offset: 0,
-                    });
-                    self.sel_focus = Some(DocPos {
-                        block: a.block,
-                        cell_idx: None,
-                        utf16_offset: m.utf16_len,
-                    });
-                }
                 self.invalidate();
             }
             return;
@@ -3108,32 +3213,20 @@ impl ReaderViewState {
             self.drag_moved = true;
         }
 
-        if self.drag_moved {
+        if self.drag_moved || dist > 1.0 {
             let (pos, _) = self.hit_test_doc(x, doc_y);
             if pos.is_some() {
                 self.sel_focus = pos;
             }
-            // 兜底：若拖拽跨度 > 12 DIP 但起点/终点都在同一行右侧或左侧空白，回退到首个可见非空块选区
-            if self.normalized_selection().0.is_none() && dist > 12.0 {
-                let top_y = self.drag_start_dip.1.min(y) + self.scroll_y;
-                let bot_y = self.drag_start_dip.1.max(y) + self.scroll_y;
-                if let Some((bi, m)) = self.metrics.iter().enumerate().find(|(_, m)| {
-                    m.utf16_len > 0 && m.y_top + m.height >= top_y && m.y_top <= bot_y + 40.0
-                }) {
-                    self.sel_anchor = Some(DocPos {
-                        block: bi,
-                        cell_idx: None,
-                        utf16_offset: 0,
-                    });
-                    self.sel_focus = Some(DocPos {
-                        block: bi,
-                        cell_idx: None,
-                        utf16_offset: m.utf16_len.min(120),
-                    });
-                }
-            }
+        }
+
+        if self.normalized_selection().0.is_some() {
+            // 保留已形成的有效精确选区（含跨越单个窄字符的小幅度拖拽）
+        } else if self.drag_moved {
+            self.sel_anchor = None;
+            self.sel_focus = None;
         } else {
-            // 单击：清空选区；若点击安全超链接则打开外部链接
+            // 原地单击：清空选区；若点击安全超链接则打开外部链接
             self.sel_anchor = None;
             self.sel_focus = None;
             let (_, link) = self.hit_test_doc(x, doc_y);
@@ -3241,6 +3334,7 @@ impl ReaderViewState {
         let target_y = (m.approx_y - self.client_h * 0.28).max(0.0);
         self.scroll_y = target_y;
         self.clamp_scroll();
+        self.notify_parent_scrolled();
     }
 
     fn find_status_text(&self) -> String {
@@ -3621,6 +3715,10 @@ unsafe extern "system" fn reader_wnd_proc(
             if state.normalized_selection().0.is_none() {
                 return LRESULT(0);
             }
+            let text = state.extract_selected_text();
+            if text.is_empty() {
+                return LRESULT(0);
+            }
             if let Ok(menu) = unsafe { CreatePopupMenu() } {
                 let _ = unsafe { AppendMenuW(menu, MF_STRING, 1, w!("复制\tCtrl+C")) };
                 let x = (lparam.0 as u32 & 0xFFFF) as i16 as i32;
@@ -3638,7 +3736,6 @@ unsafe extern "system" fn reader_wnd_proc(
                 };
                 let _ = unsafe { DestroyMenu(menu) };
                 if command.0 == 1 {
-                    let text = state.extract_selected_text();
                     let _ = write_clipboard_unicode(&text);
                 }
             }
@@ -3724,11 +3821,65 @@ fn _keep_types_referenced(_: POINT, _: COLORREF) {}
 #[cfg(test)]
 mod tests {
     use super::{
-        SCROLLBAR_MARGIN_Y, ScrollbarGeometry, find_utf16_matches_ci, flatten_spans,
-        resolve_local_image_path,
+        SCROLLBAR_MARGIN_Y, ScrollbarGeometry, VerticalHitTarget, classify_vertical_hit,
+        find_utf16_matches_ci, flatten_spans, resolve_local_image_path,
     };
     use crate::core::markdown::RichSpan;
     use std::path::Path;
+
+    #[test]
+    fn test_classify_vertical_hit_exact_boundaries() {
+        // 模拟三块布局：
+        // block 0：普通段落 y=[30, 80]，文字区 y=[30, 80]
+        // block 2：带语言栏代码块 y=[100, 220]，文字区 y=[128, 206]（顶 28 / 底 14 内边距）
+        // block 4：末尾表格 y=[240, 320]，内容区 y=[240, 320]
+        let blocks = [
+            (0usize, 30.0f32, 50.0f32, 30.0f32, 50.0f32),
+            (2usize, 100.0f32, 120.0f32, 128.0f32, 78.0f32),
+            (4usize, 240.0f32, 80.0f32, 240.0f32, 80.0f32),
+        ];
+
+        assert_eq!(classify_vertical_hit([], 50.0), None);
+        // 顶部留白归首块起点
+        assert_eq!(
+            classify_vertical_hit(blocks, 10.0),
+            Some(VerticalHitTarget::BlockStart(0))
+        );
+        // 段落文字区精准命中内部
+        assert_eq!(
+            classify_vertical_hit(blocks, 55.0),
+            Some(VerticalHitTarget::Inside(0))
+        );
+        // 段间空白缝隙归下一可选择块起点，不误测下一块首行水平坐标
+        assert_eq!(
+            classify_vertical_hit(blocks, 90.0),
+            Some(VerticalHitTarget::BlockStart(2))
+        );
+        // 代码块顶部语言栏内边距归代码块起点
+        assert_eq!(
+            classify_vertical_hit(blocks, 115.0),
+            Some(VerticalHitTarget::BlockStart(2))
+        );
+        // 代码块文字区精准命中内部
+        assert_eq!(
+            classify_vertical_hit(blocks, 160.0),
+            Some(VerticalHitTarget::Inside(2))
+        );
+        // 代码块底部内边距归代码块末尾
+        assert_eq!(
+            classify_vertical_hit(blocks, 212.0),
+            Some(VerticalHitTarget::BlockEnd(2))
+        );
+        // 末尾表格内部与下方留白归属正确，绝不反向跳回前序文本块
+        assert_eq!(
+            classify_vertical_hit(blocks, 280.0),
+            Some(VerticalHitTarget::Inside(4))
+        );
+        assert_eq!(
+            classify_vertical_hit(blocks, 360.0),
+            Some(VerticalHitTarget::BlockEnd(4))
+        );
+    }
 
     #[test]
     fn test_scrollbar_geometry_drag_mapping_and_bounds() {

@@ -59,7 +59,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 };
 use windows::Win32::UI::Shell::HDROP;
 use windows::Win32::UI::WindowsAndMessaging::{
-    CREATESTRUCTW, CS_HREDRAW, CS_VREDRAW, CreateIconFromResourceEx, CreateWindowExW, DI_NORMAL,
+    CREATESTRUCTW, CS_DBLCLKS, CS_HREDRAW, CS_VREDRAW, CreateIconFromResourceEx, CreateWindowExW, DI_NORMAL,
     DefWindowProcW, DestroyIcon, DestroyWindow, DispatchMessageW, DrawIconEx, EN_CHANGE,
     ES_AUTOHSCROLL, GWLP_USERDATA, GetClientRect, GetMessageW, GetSystemMetrics, GetWindowLongPtrW,
     GetWindowRect, GetWindowTextLengthW, GetWindowTextW, HICON, HMENU, HTBOTTOM, HTBOTTOMLEFT,
@@ -73,9 +73,9 @@ use windows::Win32::UI::WindowsAndMessaging::{
     SetWindowTextW, ShowWindow, TranslateMessage, WM_ACTIVATE, WM_CLOSE, WM_COMMAND, WM_CREATE,
     WM_CTLCOLOREDIT, WM_CTLCOLORSTATIC, WM_DESTROY, WM_DPICHANGED, WM_DROPFILES, WM_ERASEBKGND,
     WM_EXITSIZEMOVE,
-    WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCCALCSIZE,
-    WM_NCDESTROY, WM_NCHITTEST, WM_NCMOUSEMOVE, WM_PAINT, WM_PRINTCLIENT, WM_SETCURSOR, WM_SETFONT,
-    WM_SETICON, WM_SETTINGCHANGE, WM_SIZE, WM_TIMER, WNDCLASSW, WS_BORDER, WS_CHILD,
+    WM_KEYDOWN, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCCALCSIZE,
+    WM_NCDESTROY, WM_NCHITTEST, WM_NCMOUSEMOVE, WM_NCLBUTTONDOWN, WM_PAINT, WM_PARENTNOTIFY, WM_PRINTCLIENT, WM_SETCURSOR, WM_SETFONT,
+    WM_RBUTTONDOWN, WM_SETICON, WM_SETTINGCHANGE, WM_SIZE, WM_TIMER, WNDCLASSW, WS_BORDER, WS_CHILD,
     WS_CLIPCHILDREN, WS_CLIPSIBLINGS, WS_EX_ACCEPTFILES, WS_OVERLAPPEDWINDOW, WS_TABSTOP,
 };
 use windows::core::{HRESULT, Interface, PCWSTR, PWSTR, w};
@@ -114,6 +114,7 @@ const APP_ICON_ICO: &[u8] = include_bytes!("../../assets/mdreader.ico");
 
 /// 轻量级配置/文档热重载探测定时器 ID（仅在 `watchFileChanges = true` 时启用）。
 const TIMER_WATCH_CHANGES: usize = 1;
+const TIMER_SAVE_READING_POSITION: usize = 2;
 
 /// 标题栏可交互自绘按钮枚举。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -330,6 +331,8 @@ struct MainWindowState {
     hovered_btn: Option<TitleBtn>,
     pressed_btn: Option<TitleBtn>,
     tracking_mouse_leave: bool,
+    sidebar_temporary_open: bool,
+    sidebar_double_click_pending: bool,
 
     // 标题栏 Direct2D / DirectWrite 软件抗锯齿绘图资源（复用已加载 DLL，零额外工作集膨胀）
     d2d_factory: Option<ID2D1Factory>,
@@ -890,6 +893,21 @@ impl MainWindowState {
         }
     }
 
+    fn set_sidebar_open(&mut self, open: bool, temporary: bool) {
+        self.sidebar_temporary_open = open && temporary;
+        if let Some(sidebar) = &mut self.sidebar {
+            sidebar.set_visible(open);
+        }
+        self.layout_children();
+        self.invalidate_titlebar();
+    }
+
+    fn dismiss_temporary_sidebar(&mut self) {
+        if self.sidebar_temporary_open {
+            self.set_sidebar_open(false, false);
+        }
+    }
+
     fn current_display_filename(&self) -> String {
         let filename = self
             .current_doc
@@ -993,11 +1011,31 @@ impl MainWindowState {
         }
     }
 
+    fn persist_current_reading_position(&mut self) {
+        let Some(path) = self.current_doc.as_ref().map(|doc| doc.path.clone()) else {
+            return;
+        };
+        let Some(reader) = &mut self.reader else {
+            return;
+        };
+        if reader.has_error_banner() {
+            return;
+        }
+        let line = reader.current_source_line();
+        if self.file_history.scroll_line(&path) != Some(line)
+            && self.file_history.set_scroll_line(&path, line)
+        {
+            let _ = self.file_history.save(&self.history_path);
+        }
+    }
+
     /// 载入指定磁盘路径的 Markdown 文件并切入阅读模式；路径异常时优雅展示错误横幅不崩溃。
     fn open_file(&mut self, path: &Path) {
+        self.persist_current_reading_position();
         match load_document(path) {
             Ok(doc) => {
                 let opened_path = doc.path.clone();
+                let restore_line = self.file_history.scroll_line(&opened_path).unwrap_or(0);
                 let doc_dir = opened_path.parent().map(Path::to_path_buf);
                 let parsed = parse_markdown(&doc.text);
                 let outline = parsed.outline();
@@ -1006,6 +1044,7 @@ impl MainWindowState {
                 self.dirty = false;
                 if let Some(reader) = &mut self.reader {
                     reader.set_document(parsed, doc_dir, false, true);
+                    reader.scroll_to_source_line(restore_line);
                 }
                 let active_heading = self
                     .reader
@@ -1062,6 +1101,7 @@ impl MainWindowState {
         }
 
         self.sync_sidebar_active_heading();
+        self.persist_current_reading_position();
         self.update_window_title();
     }
 
@@ -1279,11 +1319,13 @@ impl MainWindowState {
     fn activate_titlebar_button(&mut self, btn: TitleBtn) {
         match btn {
             TitleBtn::SidebarToggle => {
-                if let Some(sb) = &mut self.sidebar {
-                    sb.toggle_visible();
+                if self.sidebar_double_click_pending {
+                    self.sidebar_double_click_pending = false;
+                    self.set_sidebar_open(true, false);
+                } else {
+                    let is_open = self.sidebar.as_ref().is_some_and(SidebarView::is_visible);
+                    self.set_sidebar_open(!is_open, !is_open);
                 }
-                self.layout_children();
-                self.invalidate_titlebar();
             }
             TitleBtn::Open => {
                 self.handle_open_file_dialog();
@@ -2608,6 +2650,8 @@ pub fn run_app_window(
         hovered_btn: None,
         pressed_btn: None,
         tracking_mouse_leave: false,
+        sidebar_temporary_open: false,
+        sidebar_double_click_pending: false,
         d2d_factory: None,
         dwrite_factory: None,
         round_stroke: None,
@@ -2721,7 +2765,7 @@ pub fn run_app_window(
 
 fn register_main_window_class(instance: HINSTANCE) -> windows::core::Result<()> {
     let wc = WNDCLASSW {
-        style: CS_HREDRAW | CS_VREDRAW,
+        style: CS_HREDRAW | CS_VREDRAW | CS_DBLCLKS,
         lpfnWndProc: Some(main_wnd_proc),
         hInstance: instance,
         hCursor: unsafe { LoadCursorW(None, IDC_ARROW)? },
@@ -2997,6 +3041,26 @@ unsafe extern "system" fn main_wnd_proc(
             state.invalidate_titlebar();
             LRESULT(0)
         }
+        WM_PARENTNOTIFY => {
+            let child_event = (wparam.0 & 0xFFFF) as u32;
+            let child_id = ((wparam.0 >> 16) & 0xFFFF) as u16;
+            if matches!(child_event, WM_LBUTTONDOWN | WM_RBUTTONDOWN)
+                && child_id != crate::ui::IDC_SIDEBAR
+            {
+                state.dismiss_temporary_sidebar();
+            }
+            unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
+        }
+        WM_RBUTTONDOWN => {
+            state.dismiss_temporary_sidebar();
+            unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
+        }
+        WM_NCLBUTTONDOWN => {
+            if wparam.0 as u32 == HTCAPTION {
+                state.dismiss_temporary_sidebar();
+            }
+            unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
+        }
         WM_EXITSIZEMOVE => {
             state.fit_snapped_window_to_page_width();
             LRESULT(0)
@@ -3123,6 +3187,12 @@ unsafe extern "system" fn main_wnd_proc(
         }
         WM_APP_READER_SCROLLED => {
             state.sync_sidebar_active_heading();
+            if state.mode == AppMode::Reading && state.current_doc.is_some() {
+                unsafe {
+                    let _ = KillTimer(Some(hwnd), TIMER_SAVE_READING_POSITION);
+                    let _ = SetTimer(Some(hwnd), TIMER_SAVE_READING_POSITION, 500, None);
+                }
+            }
             LRESULT(0)
         }
         WM_APP_READER_TASK_TOGGLE => {
@@ -3194,7 +3264,11 @@ unsafe extern "system" fn main_wnd_proc(
             let _ = unsafe { GetClientRect(hwnd, &mut rc) };
             let cw = (rc.right - rc.left).max(1);
 
-            if let Some(btn) = state.hit_test_titlebar_btn(x, y, cw) {
+            let hit_btn = state.hit_test_titlebar_btn(x, y, cw);
+            if hit_btn != Some(TitleBtn::SidebarToggle) {
+                state.dismiss_temporary_sidebar();
+            }
+            if let Some(btn) = hit_btn {
                 state.pressed_btn = Some(btn);
                 let _ = unsafe { SetCapture(hwnd) };
                 state.invalidate_titlebar();
@@ -3213,6 +3287,21 @@ unsafe extern "system" fn main_wnd_proc(
             }
             unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
         }
+        WM_LBUTTONDBLCLK => {
+            let (x, y) = lparam_xy(lparam);
+            let mut rc = RECT::default();
+            let _ = unsafe { GetClientRect(hwnd, &mut rc) };
+            let cw = (rc.right - rc.left).max(1);
+            if state.hit_test_titlebar_btn(x, y, cw) == Some(TitleBtn::SidebarToggle) {
+                state.sidebar_double_click_pending = true;
+                state.pressed_btn = Some(TitleBtn::SidebarToggle);
+                let _ = unsafe { SetCapture(hwnd) };
+                state.invalidate_titlebar();
+                return LRESULT(0);
+            }
+            state.dismiss_temporary_sidebar();
+            unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
+        }
         WM_LBUTTONUP => {
             let (x, y) = lparam_xy(lparam);
             if let Some(pressed) = state.pressed_btn.take() {
@@ -3225,6 +3314,8 @@ unsafe extern "system" fn main_wnd_proc(
                 state.invalidate_titlebar();
                 if released_on == Some(pressed) {
                     state.activate_titlebar_button(pressed);
+                } else if pressed == TitleBtn::SidebarToggle {
+                    state.sidebar_double_click_pending = false;
                 }
                 return LRESULT(0);
             }
@@ -3258,6 +3349,11 @@ unsafe extern "system" fn main_wnd_proc(
         WM_TIMER => {
             if wparam.0 == TIMER_WATCH_CHANGES {
                 state.poll_external_changes();
+            } else if wparam.0 == TIMER_SAVE_READING_POSITION {
+                unsafe {
+                    let _ = KillTimer(Some(hwnd), TIMER_SAVE_READING_POSITION);
+                }
+                state.persist_current_reading_position();
             }
             LRESULT(0)
         }
@@ -3269,6 +3365,10 @@ unsafe extern "system" fn main_wnd_proc(
             if !state.confirm_discard_or_save_if_dirty() {
                 return LRESULT(0);
             }
+            unsafe {
+                let _ = KillTimer(Some(hwnd), TIMER_SAVE_READING_POSITION);
+            }
+            state.persist_current_reading_position();
             state.persist_window_geometry_if_safe();
             let _ = unsafe { DestroyWindow(hwnd) };
             LRESULT(0)
@@ -3276,6 +3376,7 @@ unsafe extern "system" fn main_wnd_proc(
         WM_DESTROY => {
             unsafe {
                 let _ = KillTimer(Some(hwnd), TIMER_WATCH_CHANGES);
+                let _ = KillTimer(Some(hwnd), TIMER_SAVE_READING_POSITION);
                 PostQuitMessage(0);
             }
             LRESULT(0)

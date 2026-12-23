@@ -42,6 +42,16 @@ impl HistoryEntry {
 #[serde(rename_all = "camelCase")]
 pub struct FileHistory {
     pub entries: Vec<HistoryEntry>,
+    #[serde(default)]
+    pub reading_positions: Vec<ReadingPosition>,
+}
+
+/// 单个 Markdown 文件保存的阅读源码行位置。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReadingPosition {
+    pub path: String,
+    pub scroll_line: usize,
 }
 
 /// 返回当前 Unix 时间戳（秒）。
@@ -93,10 +103,48 @@ impl FileHistory {
         self.normalize(now_secs);
     }
 
+    /// 返回指定文件最近保存的 0-based 阅读源码行号。
+    pub fn scroll_line(&self, file_path: &Path) -> Option<usize> {
+        let path = normalize_display_path(file_path);
+        self.reading_positions
+            .iter()
+            .find(|position| paths_equal_case_insensitive(&position.path, &path))
+            .map(|position| position.scroll_line)
+    }
+
+    /// 更新已知文件的阅读源码行号；未知文件不会创建孤立的位置记录。
+    pub fn set_scroll_line(&mut self, file_path: &Path, line: usize) -> bool {
+        let path = normalize_display_path(file_path);
+        let known_file = self
+            .entries
+            .iter()
+            .any(|entry| paths_equal_case_insensitive(&entry.path, &path))
+            || self
+                .reading_positions
+                .iter()
+                .any(|position| paths_equal_case_insensitive(&position.path, &path));
+        if !known_file {
+            return false;
+        }
+        self.reading_positions
+            .retain(|position| !paths_equal_case_insensitive(&position.path, &path));
+        self.reading_positions.insert(
+            0,
+            ReadingPosition {
+                path,
+                scroll_line: line,
+            },
+        );
+        self.reading_positions.truncate(MAX_HISTORY_ENTRIES);
+        true
+    }
+
     /// 删除指定下标的历史记录；下标有效并移除成功时返回 `true`。
     pub fn remove_at(&mut self, index: usize) -> bool {
         if index < self.entries.len() {
-            self.entries.remove(index);
+            let removed = self.entries.remove(index);
+            self.reading_positions
+                .retain(|position| !paths_equal_case_insensitive(&position.path, &removed.path));
             true
         } else {
             false
@@ -105,10 +153,11 @@ impl FileHistory {
 
     /// 清空全部历史记录；原列表非空时返回 `true`。
     pub fn clear(&mut self) -> bool {
-        if self.entries.is_empty() {
+        if self.entries.is_empty() && self.reading_positions.is_empty() {
             false
         } else {
             self.entries.clear();
+            self.reading_positions.clear();
             true
         }
     }
